@@ -6451,60 +6451,6 @@ export async function runOpInvocations(stateDir, plan, flags = {}, options = {})
           }
 
           const pool = computeBuildPoolSnapshot(state, host);
-          const { chosenIdx } = pruneAndSelectNextBuildTicket(
-            state.buildQueue,
-            {
-              activeWorkspaces: pool.activeWorkspaces,
-              activeHeavyBuilds: pool.activeHeavyBuilds,
-              maxHostBuilds: pool.effectiveMaxBuilds,
-              burstBuilds: pool.burstBuilds,
-              leases: state.leases,
-              isDeviceAvailableForTicket: (t) => {
-                if (!t.requiresDeviceCoAlloc) return true;
-                if (t.ticketId === ticket.ticketId) {
-                  return coClaimDeviceAvailable;
-                }
-                if (t.coAllocReq && effectiveInventory) {
-                  const reqPlat = t.coAllocReq.platform || "android";
-                  const queriedPlats = effectiveInventory.queriedPlatforms || [resolvedClaimPlatform];
-                  if (queriedPlats.includes(reqPlat)) {
-                    const sel = selectCandidateUnderLock(
-                      state,
-                      effectiveInventory,
-                      t.coAllocReq,
-                      null,
-                      now,
-                      t.sessionId,
-                      livenessCheck,
-                      { suppressResourceError: true },
-                    );
-                    if (sel.priority !== null) return true;
-                    const anyWarm = (effectiveInventory.running || []).some((d) =>
-                      matchesProfile(d, t.coAllocReq),
-                    );
-                    const anyOff = (effectiveInventory.offline || []).some((d) =>
-                      matchesProfile(d, t.coAllocReq),
-                    );
-                    return !anyWarm && !anyOff;
-                  }
-                }
-                return typeof t.deviceAvailableForCoAlloc === "boolean"
-                  ? t.deviceAvailableForCoAlloc
-                  : true;
-              },
-            },
-            now,
-            {
-              reorderWindowMs,
-              hbTimeoutMs,
-              livenessCheck,
-              currentTicketId: wasAlreadyQueued ? null : ticket.ticketId,
-            },
-          );
-          const chosenTicket = chosenIdx >= 0 ? state.buildQueue[chosenIdx] : null;
-          let canAdmit = Boolean(chosenTicket && chosenTicket.ticketId === ticket.ticketId);
-          let ramCheck = null;
-
           let effectiveWarmDaemon = Boolean(warmDaemonProbe.warm);
           let invalidatedWarmAfterProbe = false;
           const effectiveDaemonPids = Array.isArray(warmDaemonProbe.daemonPids)
@@ -6597,18 +6543,83 @@ export async function runOpInvocations(stateDir, plan, flags = {}, options = {})
           const estimateMb = effectiveWarmDaemon
             ? Math.max(0, explicitRamMb || 0)
             : partialWarmColdMb;
-          // Validation --force never bypasses RAM admission (docs/scope.md §5).
-          if (canAdmit && buildReqs.requiresHeavySlot) {
-            ramCheck = checkUnifiedRamAdmission(state, host, estimateMb, now, {
-              hysteresisMb: wasAlreadyQueued ? 0 : undefined,
+          // Published so that other waiters can tell whether this build fits.
+          ticket.ramDemandMb = estimateMb;
+          const checkTicketRam = (t) =>
+            checkUnifiedRamAdmission(
+              state,
+              host,
+              t.ramDemandMb ?? state.config?.buildRamEstimateMb ?? 3072,
+              now,
+              {
+                hysteresisMb: t.ticketId === ticket.ticketId && !wasAlreadyQueued ? undefined : 0,
+              },
+            );
+          // Warm builds reserve 0 MB: their daemon keeps its RAM after the build ends.
+          const runningBuildsRamMb = Object.values(state.buildLeases || {})
+            .filter((b) => b.state === "active" || b.state === "draining")
+            .reduce((sum, b) => sum + (b.reservedRamMb || 0), 0);
+          const queueView = {
+            activeWorkspaces: pool.activeWorkspaces,
+            activeHeavyBuilds: pool.activeHeavyBuilds,
+            maxHostBuilds: pool.effectiveMaxBuilds,
+            burstBuilds: pool.burstBuilds,
+            leases: state.leases,
+            ramFitForTicket: (t) => {
+              const { allowed, effectiveFreeMb, requiredFloorMb } = checkTicketRam(t);
+              return {
+                fits: allowed,
+                fitsAfterBuildsFinish: effectiveFreeMb + runningBuildsRamMb >= requiredFloorMb,
+              };
+            },
+            isDeviceAvailableForTicket: (t) => {
+              if (!t.requiresDeviceCoAlloc) return true;
+              if (t.ticketId === ticket.ticketId) {
+                return coClaimDeviceAvailable;
+              }
+              if (t.coAllocReq && effectiveInventory) {
+                const reqPlat = t.coAllocReq.platform || "android";
+                const queriedPlats = effectiveInventory.queriedPlatforms || [resolvedClaimPlatform];
+                if (queriedPlats.includes(reqPlat)) {
+                  const sel = selectCandidateUnderLock(
+                    state,
+                    effectiveInventory,
+                    t.coAllocReq,
+                    null,
+                    now,
+                    t.sessionId,
+                    livenessCheck,
+                    { suppressResourceError: true },
+                  );
+                  if (sel.priority !== null) return true;
+                  const anyWarm = (effectiveInventory.running || []).some((d) =>
+                    matchesProfile(d, t.coAllocReq),
+                  );
+                  const anyOff = (effectiveInventory.offline || []).some((d) =>
+                    matchesProfile(d, t.coAllocReq),
+                  );
+                  return !anyWarm && !anyOff;
+                }
+              }
+              return typeof t.deviceAvailableForCoAlloc === "boolean"
+                ? t.deviceAvailableForCoAlloc
+                : true;
+            },
+          };
+          const selectNextTicketId = (view) => {
+            const { chosenIdx } = pruneAndSelectNextBuildTicket(state.buildQueue, view, now, {
+              reorderWindowMs,
+              hbTimeoutMs,
+              livenessCheck,
+              currentTicketId: wasAlreadyQueued ? null : ticket.ticketId,
             });
-            if (!ramCheck.allowed) {
-              canAdmit = false;
-            }
-          }
+            return state.buildQueue[chosenIdx]?.ticketId;
+          };
+          // Validation --force never bypasses RAM admission (docs/scope.md §5).
+          const canAdmit = selectNextTicketId(queueView) === ticket.ticketId;
 
           if (canAdmit) {
-            state.buildQueue.splice(chosenIdx, 1);
+            state.buildQueue = state.buildQueue.filter((t) => t.ticketId !== ticket.ticketId);
             let coAllocatedDevice = false;
             if (!lease && coClaimCandidate) {
               const dev = coClaimCandidate;
@@ -6795,11 +6806,14 @@ export async function runOpInvocations(stateDir, plan, flags = {}, options = {})
           const hasActiveVirtualDeviceLease = Object.values(state.leases || {}).some(
             (l) => l && l.kind === "emulator",
           );
+          const ramCheck = buildReqs.requiresHeavySlot ? checkTicketRam(ticket) : null;
           const noRecoverableWorkload =
             ramCheck &&
             !ramCheck.allowed &&
             pool.activeHeavyBuilds === 0 &&
-            !hasActiveVirtualDeviceLease;
+            !hasActiveVirtualDeviceLease &&
+            // Only RAM keeps this ticket from being next in line.
+            selectNextTicketId({ ...queueView, ramFitForTicket: null }) === ticket.ticketId;
           if (noRecoverableWorkload) {
             state.buildQueue = state.buildQueue.filter((t) => t.ticketId !== ticket.ticketId);
             return {

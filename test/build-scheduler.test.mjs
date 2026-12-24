@@ -840,6 +840,41 @@ test("pruneAndSelectNextBuildTicket evaluates per-ticket device availability so 
   );
 });
 
+test("a starved build that also waits for a device does not hold RAM back from later builds", () => {
+  const now = 500_000;
+  const ticket = (ticketId, seq, extra = {}) => ({
+    ticketId,
+    seq,
+    sessionId: `sess-${ticketId}`,
+    waiterPid: process.pid,
+    resourceKeys: [`gradle:/ws-${ticketId}`],
+    requiresHeavySlot: true,
+    enqueuedAtMs: now - 200_000 + seq,
+    starvationDeadlineMs: now - 80_000 + seq,
+    lastHeartbeatAtMs: now,
+    waitExpiresAtMs: now + 60_000,
+    ...extra,
+  });
+  const select = (deviceAvailable) => {
+    const queue = [ticket("big", 1, { requiresDeviceCoAlloc: true }), ticket("small", 2)];
+    const { chosenIdx } = pruneAndSelectNextBuildTicket(
+      queue,
+      {
+        activeWorkspaces: new Set(["gradle:/ws-running"]),
+        activeHeavyBuilds: 1,
+        maxHostBuilds: 4,
+        leases: {},
+        isDeviceAvailableForTicket: () => deviceAvailable,
+        ramFitForTicket: (t) => ({ fits: t.ticketId === "small", fitsAfterBuildsFinish: true }),
+      },
+      now,
+    );
+    return queue[chosenIdx]?.ticketId ?? null;
+  };
+  assert.equal(select(false), "small", "without a device, the big build could not use the RAM yet");
+  assert.equal(select(true), null, "with its device free, the big build holds the RAM");
+});
+
 test("starved pure builds can use burst slots, default burst capacity is 1, and audit logs rotate across 3 files", () => {
   const defaultState = createDefaultState();
   assert.equal(defaultState.config.maxDeviceHolderBurstBuilds, 1, "Default maxDeviceHolderBurstBuilds must be 1");
@@ -2110,6 +2145,97 @@ test("exec fails fast with exit 5 on an unrecoverable host RAM shortfall even wi
     assert.deepEqual(readState(s.stateDir).buildLeases, {});
   } finally {
     s.cleanup();
+  }
+});
+
+// A cold 8 GB Gradle build (needs 8192 + 2048 MB) already waiting in the queue, next to a 3 GB one
+// (needs 3072 + 2048 MB). `inventory.host` is re-read on every poll, so tests can change free RAM.
+async function setupRamBlockedQueue({ availableRamMb, reorderWindowSec, runningBuild = null }) {
+  const s = setupProject();
+  const bigProj = path.join(s.root, "big");
+  fs.mkdirSync(bigProj, { recursive: true });
+  fs.writeFileSync(path.join(bigProj, "settings.gradle"), "rootProject.name = 'big'\n");
+  fs.writeFileSync(path.join(bigProj, "gradle.properties"), "org.gradle.jvmargs=-Xmx8g\n");
+  script(path.join(bigProj, "gradlew"), "exit 0");
+  s.writeState((st) => {
+    st.config.maxConcurrentBuilds = 4;
+    st.config.buildReorderWindowSec = reorderWindowSec;
+    // An emulator lease makes the shortfall recoverable, so the big build queues instead of exiting 5.
+    st.leases["avd:Other"] = {
+      leaseId: "lease_other",
+      deviceKey: "avd:Other",
+      platform: "android",
+      kind: "emulator",
+      avd: "Other",
+      serial: "emulator-5560",
+      sessionId: "sess-emulator",
+      anchorPid: process.pid,
+      state: "active",
+      claimedAtMs: Date.now() - 120_000,
+      activatedAtMs: Date.now() - 120_000,
+      renewedAtMs: Date.now(),
+      expiresAtMs: Date.now() + 600_000,
+      firstSeenOfflineAtMs: null,
+    };
+    if (runningBuild) st.buildLeases[runningBuild.buildId] = runningBuild;
+  });
+  const inventory = hostInventory({ availableRamMb });
+  const run = (cwd, session, wait) =>
+    cmdExec(s.stateDir, ["gradle", "tasks", "assembleDebug", "--wait", String(wait), "--session", session, "--json"], {
+      env: s.env,
+      cwd,
+      inventory,
+    });
+  const big = run(bigProj, "sess-big", 20);
+  while (readState(s.stateDir).buildQueue.length === 0) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return { ...s, inventory, big, runSmall: () => run(s.proj, "sess-small", 0) };
+}
+
+test("exec starts a build that fits when a starved build ahead of it does not fit in RAM", { skip: !posix }, async () => {
+  const s = await setupRamBlockedQueue({ availableRamMb: 8332, reorderWindowSec: 0 });
+  try {
+    const small = await s.runSmall();
+    const queuedSessions = readState(s.stateDir).buildQueue.map((t) => t.sessionId);
+    s.inventory.host.availableRamMb = 16384;
+    const big = await s.big;
+    assert.equal(small.exitCode, 0, `the build that fits must not wait behind the big one: ${small.error}`);
+    assert.deepEqual(queuedSessions, ["sess-big"], "the big build keeps its place in the queue");
+    assert.equal(big.exitCode, 0, `the big build runs once it fits: ${big.error}`);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("exec holds smaller builds back for a starved build only when running builds can free enough RAM for it", { skip: !posix }, async () => {
+  // 8000 MB free: the small build fits (5120 MB), the big one (10240 MB) does not.
+  const cases = [
+    { name: "not starved yet", reorderWindowSec: 120, runningBuildMb: 3072, smallExitCode: 0 },
+    { name: "starved, 8000 + 3072 MB is enough", reorderWindowSec: 0, runningBuildMb: 3072, smallExitCode: 2 },
+    { name: "starved, 8000 + 1024 MB is not enough", reorderWindowSec: 0, runningBuildMb: 1024, smallExitCode: 0 },
+  ];
+  for (const c of cases) {
+    const s = await setupRamBlockedQueue({
+      availableRamMb: 8000,
+      reorderWindowSec: c.reorderWindowSec,
+      runningBuild: busyBuildLease("build_running", ["gradle:/other-workspace"], {
+        createdAtMs: Date.now() - 60_000,
+        reservedRamMb: c.runningBuildMb,
+      }),
+    });
+    try {
+      const small = await s.runSmall();
+      s.writeState((st) => {
+        delete st.buildLeases.build_running;
+      });
+      s.inventory.host.availableRamMb = 11072;
+      const big = await s.big;
+      assert.equal(small.exitCode, c.smallExitCode, `${c.name}: ${small.error}`);
+      assert.equal(big.exitCode, 0, `${c.name}: the big build runs once the RAM is free: ${big.error}`);
+    } finally {
+      s.cleanup();
+    }
   }
 });
 

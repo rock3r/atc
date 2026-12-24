@@ -1940,6 +1940,21 @@ export function pruneAndSelectNextBuildTicket(
     return ticket.coAllocResourceKey || "device";
   }
 
+  function ramFit(ticket) {
+    return stateView.ramFitForTicket?.(ticket) ?? { fits: true };
+  }
+
+  // Once starved, a build short of RAM holds newer heavy builds back, but only if it is ready to
+  // run otherwise and the running builds can free enough for it. If they cannot, holding would
+  // leave the host idle without helping it.
+  function holdsRam(ticket, missing) {
+    return (
+      missing.has("host:ram") &&
+      [...missing].every((m) => m.startsWith("host:")) &&
+      ramFit(ticket).fitsAfterBuildsFinish
+    );
+  }
+
   function missingResources(ticket) {
     const missing = new Set();
     for (const ws of ticket.resourceKeys || []) {
@@ -1957,6 +1972,9 @@ export function pruneAndSelectNextBuildTicket(
       hasDev || isStarved ? maxHostBuilds + burstBuilds : maxHostBuilds;
     if (ticket.requiresHeavySlot && activeHeavyBuilds >= effectiveCeiling) {
       missing.add("host:heavy_slot");
+    }
+    if (ticket.requiresHeavySlot && !ramFit(ticket).fits) {
+      missing.add("host:ram");
     }
     if (ticket.requiresDeviceCoAlloc && !isTicketDeviceAvailable(ticket)) {
       missing.add(getTicketCoAllocResourceKey(ticket));
@@ -2018,6 +2036,10 @@ export function pruneAndSelectNextBuildTicket(
           break;
         }
       } else if (now >= earlier.starvationDeadlineMs) {
+        if (cand.ticket.requiresHeavySlot && holdsRam(earlier, earlierMissing)) {
+          blockedByEarlier = true;
+          break;
+        }
         for (const m of earlierMissing) {
           if (candUsed.has(m)) {
             blockedByEarlier = true;

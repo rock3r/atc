@@ -38,6 +38,8 @@ Build ops (`gradle.tasks`, `bazel.*`, `xcode.*`) go through `state.buildLeases` 
 | `Tier 1` | Device-coupled build under your lease, or `--claim` for the run | Base + Burst (`maxConcurrentBuilds = "auto"` `[1..4]` + `1` burst) | Jumps ahead of `< 120 s` pure builds so leased devices never sit idle waiting to compile. Cold-boot `--claim` runs reserve a build lease (`preparingDevice: true`) before booting. |
 | `Tier 2` | Pure build | Base | Builds on the same workspace key (`gradle:<root>`, `bazel:ws:<root>`, `xcode:<root>`, `xcode:dd:<derivedData>`) are serialized; aborted builds enter a `5 s` `"draining"` cooldown. Nested builds inherit `ATC_BUILD_OP_ID` without deadlocking. |
 
+A waiting build that does not fit in RAM does not block the builds behind it: the next one that fits starts first. Once the big build is starved, newer heavy builds are held back while the running builds can still free enough RAM for it. If they cannot (or nothing is running), builds that fit keep going and the big one starts as soon as it fits.
+
 ### Split phases so devices are held only when needed
 
 `atc` never splits a request for you; it prints a notice instead. Plan the phases yourself, ideally in one `atc batch`:

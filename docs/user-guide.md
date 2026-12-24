@@ -257,7 +257,7 @@ gantt
 
 When all device slots are busy, `atc claim --wait 300` places the caller into `state.queue` and updates its ticket heartbeat once per second. A strict FIFO queue would force back-to-back 45-second cold boots whenever two agents alternate between different device profiles.
 
-`atc` prevents cold-boot thrashing with a 120-second warm-affinity window (`reorderWindowSec = 120`). If a queued ticket matches a warm device (`Tier 0`) and the earlier cold-boot ticket has waited under 120 seconds, the warm ticket jumps ahead. At 120 seconds, any waiting ticket freezes at Priority #0. Builds follow the same idea in `state.buildQueue`: device holders get priority for build slots so leased devices don't idle, and starved pure builds are protected after `buildReorderWindowSec`.
+`atc` prevents cold-boot thrashing with a 120-second warm-affinity window (`reorderWindowSec = 120`). If a queued ticket matches a warm device (`Tier 0`) and the earlier cold-boot ticket has waited under 120 seconds, the warm ticket jumps ahead. At 120 seconds, any waiting ticket freezes at Priority #0. Builds follow the same idea in `state.buildQueue`: device holders get priority for build slots so leased devices don't idle, and starved pure builds are protected after `buildReorderWindowSec`. A build that does not fit in RAM lets later builds that do fit start first; once starved, it holds them back only while running builds can free enough RAM for it.
 
 ```mermaid
 flowchart LR
