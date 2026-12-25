@@ -334,6 +334,10 @@ export function parseOpArgv(tokens) {
   };
   for (let i = 0; i < rest.length; i++) {
     const tok = rest[i];
+    // Only as an option of its own: `--run-arg --help` and anything after `--` belong to the tool.
+    if ((tok === "--help" || tok === "-h") && !rest.slice(0, i).includes("--")) {
+      return { opName, help: true, params, execFlags, errors: [] };
+    }
     if (!tok.startsWith("--")) {
       positionals.push(tok);
       continue;

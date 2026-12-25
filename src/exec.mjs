@@ -636,7 +636,7 @@ export function renderExecResult(res, { json = false, write = (s) => process.std
   else if (res.op?.startsWith("snapshot.") && res.exitCode === 0) write(`✓ ${res.op} ${res.snapshot || ""}\n`.replace(/ \n$/, "\n"));
 }
 
-export function execHelp(system = null) {
+export function execHelp(system = null, opName = null) {
   const lines = [];
   if (!system) {
     lines.push(
@@ -651,7 +651,7 @@ export function execHelp(system = null) {
   }
   for (const sys of system ? [system] : SYSTEMS) {
     lines.push(`${sys}:`);
-    for (const op of listOps(sys)) {
+    for (const op of opName ? [OPS[opName]] : listOps(sys)) {
       const verb = op.name.slice(sys.length + 1).replace(/\./g, " ").replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
       const posList = Array.isArray(op.positional) ? op.positional : op.positional ? [op.positional] : [];
       const pos = posList.map((p) => ` <${p}${/\[\]$/.test(op.params[p].type) ? "..." : ""}>`).join("");
@@ -686,6 +686,7 @@ export async function cmdExecTokens(stateDir, tokens, deps, options = {}) {
     return { exitCode: tokens.length === 1 ? EXIT_INVALID : 0, help: execHelp(tokens[0]) };
   }
   const parsed = parseOpArgv(tokens);
+  if (parsed.help) return { exitCode: 0, help: execHelp(OPS[parsed.opName].system, parsed.opName) };
   if (parsed.errors.length > 0) {
     const all = [...parsed.errors];
     if (parsed.opName) {
