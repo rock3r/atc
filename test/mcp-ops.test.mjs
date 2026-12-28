@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { cmdClaim } from "../src/cli.mjs";
 import { MCP_TOOLS, handleMcpRequest } from "../src/mcp.mjs";
+import { readState } from "../src/state.mjs";
 const HOST = { totalRamMb: 65536, availableRamMb: 32768, freeDiskMb: 100000, cpuCores: 8 };
 
 const posix = process.platform !== "win32";
@@ -71,6 +73,64 @@ test("mcp: atc_batch validate returns exact invocations", { skip: !posix }, asyn
     const res = JSON.parse(reply.result.content[0].text);
     assert.equal(reply.result.isError, false, res.error);
     assert.deepEqual(res.steps[0].invocations[0].args, ["lint"]);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("mcp: cancelling atc_claim removes the queue ticket", async () => {
+  const s = setup();
+  const inventory = {
+    host: HOST,
+    running: [
+      {
+        deviceKey: "avd:Pixel_8_API_35",
+        avd: "Pixel_8_API_35",
+        serial: "emulator-5554",
+        kind: "emulator",
+        online: true,
+        ramSizeMb: 2048,
+        requiredRamMb: 3072,
+        snapshots: [],
+        profile: { deviceType: "phone", apiLevel: "android-35" },
+      },
+    ],
+    offline: [],
+    creatable: [],
+    probes: { emulatorListOk: true, adbDevicesOk: true, androidCliOk: true },
+  };
+  try {
+    const owner = cmdClaim(
+      s.stateDir,
+      { session: "owner", avd: "Pixel_8_API_35" },
+      { inventory, livenessCheck: () => true, host: HOST },
+    );
+    assert.equal(owner.exitCode, 0, owner.error);
+
+    const replyPromise = handleMcpRequest(
+      s.stateDir,
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "atc_claim", arguments: { avd: "Pixel_8_API_35", waitSec: 30 } },
+      },
+      { sessionId: "waiter", inventory, livenessCheck: () => true, host: HOST },
+    );
+    assert.equal(typeof replyPromise.then, "function");
+    assert.equal(readState(s.stateDir).queue.length, 1, "waiting claim must enqueue a ticket");
+
+    handleMcpRequest(s.stateDir, {
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: 7 },
+    });
+    const reply = await replyPromise;
+    const res = JSON.parse(reply.result.content[0].text);
+    assert.equal(reply.result.isError, true);
+    assert.equal(res.exitCode, 1);
+    assert.match(res.error, /cancelled/i);
+    assert.equal(readState(s.stateDir).queue.length, 0);
   } finally {
     s.cleanup();
   }

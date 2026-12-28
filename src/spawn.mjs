@@ -72,6 +72,9 @@ export function resolveExecutable(
             return { executable: candidate, isBatch: false };
           }
         }
+        const err = new Error(`Executable not found in PATH: ${command}`);
+        err.code = "ENOENT";
+        throw err;
       }
     }
     return { executable: command, isBatch: false };
@@ -422,9 +425,24 @@ export function runCommandSync(command, args = [], options = {}) {
     status: res.status ?? (res.error || res.signal ? 1 : 0),
     signal: res.signal || null,
     stdout: res.stdout || "",
-    stderr: res.stderr || (res.signal ? `Terminated by signal ${res.signal}` : ""),
+    stderr:
+      res.stderr ||
+      (res.error ? res.error.message || String(res.error.code || res.error) : "") ||
+      (res.signal ? `Terminated by signal ${res.signal}` : ""),
     error: res.error || null,
   };
+}
+
+export function formatCommandFailure(res) {
+  const out = `${res?.stderr || ""}\n${res?.stdout || ""}`.trim();
+  if (out) return out;
+  if (res?.error?.code === "ENOENT") {
+    return res.error.message || "ENOENT";
+  }
+  if (res?.error?.message) return res.error.message;
+  if (res?.signal) return `Terminated by signal ${res.signal}`;
+  if (res?.status != null) return `exit ${res.status}`;
+  return "unknown error";
 }
 
 function terminateChildTree(childPid, signal = "SIGTERM", options = {}) {

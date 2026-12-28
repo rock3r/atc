@@ -4,7 +4,115 @@ import { execOp } from "./exec.mjs";
 import { GUIDE_TOPICS, cmdGuide } from "./guide.mjs";
 import { listOps } from "./ops/catalog.mjs";
 import { FEATURE_REQUEST_URL } from "./ops/patterns.mjs";
-import { consumePendingMcpHookSession } from "./state.mjs";
+import { consumePendingMcpHookSession, withStateTransaction } from "./state.mjs";
+
+const inflightMcpCalls = new Map();
+
+function abandonSessionQueue(stateDir, sessionId, options = {}) {
+  if (!sessionId) return;
+  try {
+    withStateTransaction(
+      stateDir,
+      (state) => {
+        const before = (state.queue || []).length;
+        state.queue = (state.queue || []).filter((t) => t.sessionId !== sessionId);
+        return { mutated: before !== (state.queue || []).length };
+      },
+      options,
+    );
+  } catch {
+    // Best-effort: a later GC pass still expires tickets that stop heartbeating
+  }
+}
+
+function mcpToolReply(id, res) {
+  return {
+    jsonrpc: "2.0",
+    id,
+    result: {
+      isError: res.exitCode !== 0,
+      content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+    },
+  };
+}
+
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const err = new Error("Claim wait cancelled.");
+      err.code = "ABORT_ERR";
+      reject(err);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal && typeof signal.removeEventListener === "function") {
+        signal.removeEventListener("abort", onAbort);
+      }
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      const err = new Error("Claim wait cancelled.");
+      err.code = "ABORT_ERR";
+      reject(err);
+    };
+    if (signal && typeof signal.addEventListener === "function") {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
+async function runMcpClaim(stateDir, id, args, callOptions) {
+  const waitSec = Number(args.waitSec ?? args.wait ?? 0) || 0;
+  const flags = {
+    ...args,
+    ttl: args.ttlSec,
+    wait: waitSec,
+    reorderWindow: args.reorderWindowSec,
+  };
+  const ac = new AbortController();
+  if (callOptions.signal?.aborted) {
+    ac.abort();
+  } else if (callOptions.signal && typeof callOptions.signal.addEventListener === "function") {
+    callOptions.signal.addEventListener("abort", () => ac.abort(), { once: true });
+  }
+  inflightMcpCalls.set(id, {
+    abortController: ac,
+    stateDir,
+    sessionId: callOptions.sessionId,
+    callOptions,
+  });
+  const claimOpts = { ...callOptions, signal: ac.signal, yieldOnQueue: waitSec > 0 };
+  const startedAtMs = Date.now();
+  try {
+    while (!ac.signal.aborted) {
+      const remainingMs = waitSec * 1000 - (Date.now() - startedAtMs);
+      if (waitSec > 0 && remainingMs <= 0) {
+        abandonSessionQueue(stateDir, callOptions.sessionId, callOptions);
+        return mcpToolReply(id, cmdClaim(stateDir, { ...flags, wait: 0 }, callOptions));
+      }
+      const res = cmdClaim(
+        stateDir,
+        { ...flags, wait: waitSec > 0 ? Math.max(remainingMs / 1000, 0.001) : 0 },
+        claimOpts,
+      );
+      if (res.status !== "queued") {
+        return mcpToolReply(id, res);
+      }
+      const hbMs = Math.max(100, Math.floor(((res.hbTimeoutSec || 10) * 1000) / 4));
+      const sleepMs = Math.min(900 + Math.floor(Math.random() * 200), hbMs, Math.max(0, remainingMs));
+      try {
+        await sleepAbortable(sleepMs, ac.signal);
+      } catch {
+        break;
+      }
+    }
+    abandonSessionQueue(stateDir, callOptions.sessionId, callOptions);
+    return mcpToolReply(id, { exitCode: 1, error: "Claim wait cancelled." });
+  } finally {
+    inflightMcpCalls.delete(id);
+  }
+}
 
 const OP_FAMILIES = ["gradle", "bazel", "xcode", "android", "ios"];
 
@@ -303,6 +411,16 @@ export function handleMcpRequest(stateDir, msg, sessionOptions = {}) {
     return null;
   }
 
+  if (method === "notifications/cancelled") {
+    const requestId = params?.requestId;
+    const job = inflightMcpCalls.get(requestId);
+    if (job) {
+      job.abortController.abort();
+      abandonSessionQueue(job.stateDir, job.sessionId, job.callOptions);
+    }
+    return null;
+  }
+
   if (method === "tools/list") {
     return {
       jsonrpc: "2.0",
@@ -365,6 +483,10 @@ export function handleMcpRequest(stateDir, msg, sessionOptions = {}) {
       return handleExecTool(stateDir, id, toolName, args, callOptions);
     }
     if (toolName === "atc_claim") {
+      const waitSec = Number(args.waitSec ?? args.wait ?? 0) || 0;
+      if (waitSec > 0 || sessionOptions.signal) {
+        return runMcpClaim(stateDir, id, args, callOptions);
+      }
       res = cmdClaim(
         stateDir,
         {

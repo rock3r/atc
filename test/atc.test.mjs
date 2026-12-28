@@ -9441,6 +9441,146 @@ test("typed snapshot save accepts replace and keep", async () => {
   }
 });
 
+test("cli: missing android CLI fails fast with an actionable error instead of an empty boot reason", () => {
+  const dir = makeTempStateDir();
+  const calls = [];
+  const offlinePixel = {
+    deviceKey: "avd:Pixel_8_Pro",
+    avd: "Pixel_8_Pro",
+    serial: null,
+    kind: "emulator",
+    online: false,
+    ramSizeMb: 2048,
+    requiredRamMb: 3072,
+    dataDiskMb: 6656,
+    snapshots: [],
+    profile: { deviceType: "phone", apiLevel: "android-35" },
+  };
+  const inventory = {
+    host: { totalRamMb: 32768, availableRamMb: 16384, freeDiskMb: 65536, cpuCores: 8 },
+    running: [],
+    offline: [offlinePixel],
+    creatable: [],
+    probes: { emulatorListOk: true, adbDevicesOk: true, androidCliOk: false },
+  };
+  try {
+    const missingCli = cmdClaim(
+      dir,
+      { session: "sess-missing-android", avd: "Pixel_8_Pro", wait: 0 },
+      {
+        platform: "darwin",
+        inventory,
+        runner: (cmd, args) => {
+          calls.push([cmd, ...args].join(" "));
+          return { status: 1, stdout: "", stderr: "" };
+        },
+      },
+    );
+    assert.equal(missingCli.exitCode, 1);
+    assert.match(missingCli.error, /Android CLI \('android'\) not found/);
+    assert.match(missingCli.error, /developer\.android\.com\/tools\/releases\/cli/);
+    assert.ok(!calls.some((c) => c.includes("emulator start")), "must not attempt a boot");
+
+    const statusRes = cmdStatus(dir, { android: true }, { platform: "darwin", inventory });
+    assert.equal(statusRes.exitCode, 0);
+    assert.ok((statusRes.diagnostics || []).some((d) => /Android CLI \('android'\) not found/.test(d)));
+
+    const emptyBoot = cmdClaim(
+      dir,
+      { session: "sess-empty-boot", avd: "Pixel_8_Pro", wait: 0 },
+      {
+        platform: "darwin",
+        inventory: {
+          ...inventory,
+          probes: { emulatorListOk: true, adbDevicesOk: true, androidCliOk: true },
+        },
+        runner: () => ({ status: 1, stdout: "", stderr: "" }),
+      },
+    );
+    assert.equal(emptyBoot.exitCode, 1);
+    assert.match(emptyBoot.error, /Failed to boot emulator Pixel_8_Pro: exit 1/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("spawn: POSIX missing android reports ENOENT instead of empty stderr", {
+  skip: process.platform === "win32",
+}, () => {
+  const home = makeTempStateDir();
+  try {
+    const isolated = {
+      PATH: path.join(home, "empty-path"),
+      HOME: home,
+      ANDROID_HOME: path.join(home, "empty-sdk"),
+      ANDROID_SDK_ROOT: path.join(home, "empty-sdk"),
+    };
+    assert.throws(
+      () => resolveExecutable("android", isolated, home, "linux"),
+      /Executable not found in PATH: android/,
+    );
+    const res = runCommandSync("android", ["emulator", "start", "Pixel_8_Pro"], {
+      env: isolated,
+      cwd: home,
+      platform: "linux",
+    });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /ENOENT/);
+    assert.match(res.stderr, /android/);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("claim: aborting a wait removes the queue ticket", () => {
+  const dir = makeTempStateDir();
+  const inventory = {
+    host: { totalRamMb: 32768, availableRamMb: 16384, freeDiskMb: 65536, cpuCores: 8 },
+    running: [
+      {
+        deviceKey: "avd:Pixel_8_API_35",
+        avd: "Pixel_8_API_35",
+        serial: "emulator-5554",
+        kind: "emulator",
+        online: true,
+        ramSizeMb: 2048,
+        requiredRamMb: 3072,
+        snapshots: [],
+        profile: { deviceType: "phone", apiLevel: "android-35" },
+      },
+    ],
+    offline: [],
+    creatable: [],
+    probes: { emulatorListOk: true, adbDevicesOk: true, androidCliOk: true },
+  };
+  try {
+    const owner = cmdClaim(
+      dir,
+      { session: "owner", avd: "Pixel_8_API_35" },
+      { inventory, livenessCheck: () => true },
+    );
+    assert.equal(owner.exitCode, 0, owner.error);
+    const ac = new AbortController();
+    const waiter = cmdClaim(
+      dir,
+      { session: "waiter", avd: "Pixel_8_API_35", wait: 30 },
+      {
+        inventory,
+        livenessCheck: () => true,
+        signal: ac.signal,
+        sleep() {
+          ac.abort();
+        },
+      },
+    );
+    assert.equal(waiter.exitCode, 1);
+    assert.match(waiter.error, /cancelled/i);
+    assert.equal(readState(dir).queue.length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("typed snapshot command prints an over-budget warning", () => {
   const warning = { code: "over_budget", human: "we are over budget; ask the user what to do" };
   for (const json of [false, true]) {
