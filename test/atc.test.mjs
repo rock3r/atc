@@ -9541,6 +9541,72 @@ test("cli: waiting for an online emulator does not require the android CLI", () 
     assert.equal(waiter.status, "queued");
     assert.equal(readState(dir).queue.length, 1);
     assert.equal(/Android CLI/.test(waiter.error || ""), false);
+
+    const statusRes = cmdStatus(dir, { android: true }, opts);
+    assert.equal(statusRes.exitCode, 0);
+    assert.equal(
+      (statusRes.diagnostics || []).some((d) => /Android CLI \('android'\) not found/.test(d)),
+      false,
+      "status must not treat a missing android CLI as fatal when an online emulator matches",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cli: waiting for a busy physical serial does not require the android CLI", () => {
+  const dir = makeTempStateDir();
+  const phone = {
+    deviceKey: "serial:phone1",
+    serial: "phone1",
+    kind: "physical",
+    online: true,
+    platform: "android",
+    ramSizeMb: 0,
+    requiredRamMb: 0,
+    snapshots: [],
+    profile: { deviceType: "phone", apiLevel: "android-35" },
+  };
+  const inventory = {
+    host: { totalRamMb: 32768, availableRamMb: 16384, freeDiskMb: 65536, cpuCores: 8 },
+    running: [phone],
+    offline: [],
+    creatable: [],
+    probes: { emulatorListOk: true, adbDevicesOk: true, androidCliOk: false },
+  };
+  const opts = { platform: "darwin", inventory, livenessCheck: () => true };
+  try {
+    const owner = cmdClaim(dir, { session: "owner", serial: "phone1", wait: 0 }, opts);
+    assert.equal(owner.exitCode, 0, owner.error);
+
+    const noWait = cmdClaim(dir, { session: "waiter", serial: "phone1", wait: 0 }, opts);
+    assert.equal(noWait.exitCode, 2, noWait.error);
+    assert.equal(/Android CLI/.test(noWait.error || ""), false);
+
+    const waiter = cmdClaim(dir, { session: "waiter", serial: "phone1", wait: 30 }, {
+      ...opts,
+      yieldOnQueue: true,
+    });
+    assert.equal(waiter.exitCode, 0, waiter.error);
+    assert.equal(waiter.status, "queued", waiter.error);
+    assert.equal(readState(dir).queue.length, 1);
+    assert.equal(/Android CLI/.test(waiter.error || ""), false);
+
+    const withKind = cmdClaim(
+      dir,
+      { session: "waiter-kind", serial: "phone1", kind: "physical", wait: 30 },
+      { ...opts, yieldOnQueue: true },
+    );
+    assert.equal(withKind.exitCode, 0, withKind.error);
+    assert.equal(withKind.status, "queued");
+
+    const statusRes = cmdStatus(dir, { android: true }, opts);
+    assert.equal(statusRes.exitCode, 0);
+    assert.equal(
+      (statusRes.diagnostics || []).some((d) => /Android CLI \('android'\) not found/.test(d)),
+      false,
+      "status must not treat a missing android CLI as fatal for a physical serial",
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

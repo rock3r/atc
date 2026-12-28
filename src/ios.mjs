@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { readHostResources } from "./android.mjs";
 import { runCommandSync } from "./spawn.mjs";
-import { DEFAULT_CONFIG } from "./state.mjs";
+import { DEFAULT_CONFIG, matchesProfile } from "./state.mjs";
 
 export const IOS_UDID_REGEX =
   /^(?:[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})$/;
@@ -692,19 +692,19 @@ export function diagnosePlatformToolingError(targetPlatform, req = {}, inventory
 
   // Booting an offline AVD on macOS/Linux uses `android emulator start`.
   // Discovery can still list AVDs via `emulator -list-avds` when that CLI is missing.
-  // Do not treat a missing CLI as fatal when an online emulator already exists:
-  // claiming or waiting for it does not boot.
-  const hasOnlineAndroidEmulator = (inventory.running || []).some(
+  // That CLI is only required when this request cannot be satisfied by an
+  // already-online Android device (emulator or physical).
+  const canUseOnlineAndroid = (inventory.running || []).some(
     (d) =>
       (d.platform || "android") === "android" &&
-      d.kind === "emulator" &&
-      d.online,
+      d.online &&
+      matchesProfile(d, req),
   );
   if (
     req.kind !== "physical" &&
     hostPlatform !== "win32" &&
     probes.androidCliOk === false &&
-    (options.requireAndroidCli || !hasOnlineAndroidEmulator)
+    (options.requireAndroidCli || !canUseOnlineAndroid)
   ) {
     return "Android CLI ('android') not found on PATH. atc needs it to boot emulators on macOS and Linux. Install the android CLI from https://developer.android.com/tools/releases/cli and add it to PATH.";
   }

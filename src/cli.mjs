@@ -7637,7 +7637,6 @@ export function cmdStatus(stateDir, flags = {}, options = {}) {
       if (statusPlatform === "android" || statusPlatform === "all") {
         const androidDiag = diagnosePlatformToolingError("android", req, inventory, {
           platform: hostPlat,
-          requireAndroidCli: true,
         });
         if (androidDiag) diagnostics.push(androidDiag);
       }
