@@ -1,6 +1,6 @@
 # atc snapshots and state resets
 
-Run `atc guide <topic>` to read `workflow`, `profiles`, `snapshots`, `multi-agent`, or `traps`.
+Run `atc guide <topic>` to read `workflow`, `profiles`, `snapshots`, `multi-agent`, `traps`, or `skill`.
 
 ## 1. Reset device state on `atc claim`
 

@@ -159,14 +159,14 @@ export const MCP_TOOLS = [
   {
     name: "atc_guide",
     description:
-      "Read built-in Agent Traffic Control (atc) guides on workflow, profile matching, snapshots, multi-agent coordination, and troubleshooting traps.",
+      "Read built-in Agent Traffic Control (atc) guides on workflow, profile matching, snapshots, multi-agent coordination, troubleshooting traps, and the SKILL.md bundled with this atc install.",
     inputSchema: {
       type: "object",
       properties: {
         topic: {
           type: "string",
           enum: [...GUIDE_TOPICS],
-          description: "Guide topic: workflow (default), profiles, snapshots, multi-agent, or traps",
+          description: "Guide topic: workflow (default), profiles, snapshots, multi-agent, traps, or skill",
         },
       },
     },

@@ -558,7 +558,7 @@ Usage: `atc exec [--serial <serial>] [--session <id>] -- <command> [args...]`
 ### 6.1 Unified CLI Subcommands
 | Command | Purpose | Exit Codes |
 | :--- | :--- | :--- |
-| `atc guide [topic] [--json]` | Print built-in workflow, profile, snapshot, multi-agent, or troubleshooting guides (`workflow`, `profiles`, `snapshots`, `multi-agent`, `traps`) | `0` ok, `1` unknown topic |
+| `atc guide [topic] [--json]` | Print built-in workflow, profile, snapshot, multi-agent, troubleshooting, or skill guides (`workflow`, `profiles`, `snapshots`, `multi-agent`, `traps`, `skill`) | `0` ok, `1` unknown topic |
 | `atc claim [options]` | Claim by profile (`--type`, `--api`, `--play`/`--no-play`, `--avd`), prepare state (`--snapshot-load`, `--wipe-data`, `--cold`, `--reset-app`), or wait in bounded-window affinity queue | `0` ok, `2` busy/timeout, `5` insufficient RAM/disk (`--force` to bypass), `1` error |
 | `atc free [target] [options]` | Release lease(s) (`leaseId` > `serial` > `avd`); optional `--snapshot-save`, `--snapshot-load`, `--stop`, `--force` | `0` ok, `2` transition in progress, `3` not owner, `5` disk full on snapshot save, `1` error |
 | `atc renew [target] [--ttl <sec>]` | Extend lease expiration time on an online active lease (clamped to `maxTtlSec`) | `0` ok, `3` not owner, `1` error/offline |
@@ -577,7 +577,7 @@ For MCP-centric agent hosts, `atc mcp` implements the MCP stdio transport exposi
 - `atc_renew({ target?, ttlSec? })`
 - `atc_snapshot({ action: "list" | "save" | "load" | "delete", name?, target?, force? })`
 - `atc_status({ type?, api?, services?, play? })` — returns `{ hostCapacity, fleet: { running, offline, creatable }, leases, queue }`
-- `atc_guide({ topic?: "workflow" | "profiles" | "snapshots" | "multi-agent" | "traps" })` — returns `{ topic, topics, text }`
+- `atc_guide({ topic?: "workflow" | "profiles" | "snapshots" | "multi-agent" | "traps" | "skill" })` — returns `{ topic, topics, text }`
 
 ---
 
