@@ -2293,7 +2293,10 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
                 "android",
                 req,
                 effectiveInventory,
-                { platform: options.platform || process.platform },
+                {
+                  platform: options.platform || process.platform,
+                  requireAndroidCli: true,
+                },
               );
               if (bootToolErr) {
                 return {
@@ -7632,6 +7635,7 @@ export function cmdStatus(stateDir, flags = {}, options = {}) {
       if (statusPlatform === "android" || statusPlatform === "all") {
         const androidDiag = diagnosePlatformToolingError("android", req, inventory, {
           platform: hostPlat,
+          requireAndroidCli: true,
         });
         if (androidDiag) diagnostics.push(androidDiag);
       }

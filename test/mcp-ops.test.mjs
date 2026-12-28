@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { cmdClaim } from "../src/cli.mjs";
-import { MCP_TOOLS, handleMcpRequest } from "../src/mcp.mjs";
+import { MCP_TOOLS, handleMcpRequest, startMcpServer } from "../src/mcp.mjs";
 import { readState } from "../src/state.mjs";
 const HOST = { totalRamMb: 65536, availableRamMb: 32768, freeDiskMb: 100000, cpuCores: 8 };
 
@@ -132,6 +133,78 @@ test("mcp: cancelling atc_claim removes the queue ticket", async () => {
     assert.match(res.error, /cancelled/i);
     assert.equal(readState(s.stateDir).queue.length, 0);
   } finally {
+    s.cleanup();
+  }
+});
+
+test("mcp: closing stdin aborts a queued atc_claim and does not recreate the ticket", async () => {
+  const s = setup();
+  const inventory = {
+    host: HOST,
+    running: [
+      {
+        deviceKey: "avd:Pixel_8_API_35",
+        avd: "Pixel_8_API_35",
+        serial: "emulator-5554",
+        kind: "emulator",
+        online: true,
+        ramSizeMb: 2048,
+        requiredRamMb: 3072,
+        snapshots: [],
+        profile: { deviceType: "phone", apiLevel: "android-35" },
+      },
+    ],
+    offline: [],
+    creatable: [],
+    probes: { emulatorListOk: true, adbDevicesOk: true, androidCliOk: true },
+  };
+  const stdin = new Readable({ read() {} });
+  try {
+    const owner = cmdClaim(
+      s.stateDir,
+      { session: "owner", avd: "Pixel_8_API_35" },
+      { inventory, livenessCheck: () => true, host: HOST },
+    );
+    assert.equal(owner.exitCode, 0, owner.error);
+
+    const serverDone = startMcpServer(s.stateDir, {
+      sessionId: "waiter",
+      inventory,
+      livenessCheck: () => true,
+      host: HOST,
+      stdin,
+      stdout: { write() { return true; } },
+    });
+    stdin.push(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 9,
+        method: "tools/call",
+        params: { name: "atc_claim", arguments: { avd: "Pixel_8_API_35", waitSec: 30 } },
+      })}\n`,
+    );
+
+    const deadline = Date.now() + 2000;
+    while (readState(s.stateDir).queue.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(readState(s.stateDir).queue.length, 1, "waiting claim must enqueue a ticket");
+
+    stdin.push(null);
+    await serverDone;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(readState(s.stateDir).queue.length, 0);
+
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const state = readState(s.stateDir);
+    assert.equal(state.queue.length, 0, "closed transport must not recreate a queue ticket");
+    assert.equal(
+      Object.values(state.leases || {}).some((l) => l.sessionId === "waiter"),
+      false,
+      "closed transport must not acquire a lease",
+    );
+  } finally {
+    stdin.destroy();
     s.cleanup();
   }
 });

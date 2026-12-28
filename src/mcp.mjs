@@ -8,6 +8,16 @@ import { consumePendingMcpHookSession, withStateTransaction } from "./state.mjs"
 
 const inflightMcpCalls = new Map();
 
+function abortInflightMcpCalls() {
+  for (const job of inflightMcpCalls.values()) {
+    try {
+      job.abortController.abort();
+    } catch {
+      // Ignore controllers that are already aborted
+    }
+  }
+}
+
 function abandonSessionQueue(stateDir, sessionId, options = {}) {
   if (!sessionId) return;
   try {
@@ -550,7 +560,7 @@ export function startMcpServer(stateDir, sessionOptions = {}) {
   const serverOptions = resolveMcpCallOptions(sessionOptions);
   return new Promise((resolve) => {
     const rl = readline.createInterface({
-      input: process.stdin,
+      input: sessionOptions.stdin || process.stdin,
       terminal: false,
     });
     rl.on("line", async (line) => {
@@ -565,11 +575,11 @@ export function startMcpServer(stateDir, sessionOptions = {}) {
       try {
         const reply = await handleMcpRequest(stateDir, msg, sessionOptions);
         if (reply) {
-          process.stdout.write(JSON.stringify(reply) + "\n");
+          (sessionOptions.stdout || process.stdout).write(JSON.stringify(reply) + "\n");
         }
       } catch (err) {
         if (msg && msg.id !== undefined) {
-          process.stdout.write(
+          (sessionOptions.stdout || process.stdout).write(
             JSON.stringify({
               jsonrpc: "2.0",
               id: msg.id,
@@ -583,6 +593,7 @@ export function startMcpServer(stateDir, sessionOptions = {}) {
       }
     });
     rl.on("close", () => {
+      abortInflightMcpCalls();
       try {
         cmdFree(
           stateDir,

@@ -692,10 +692,19 @@ export function diagnosePlatformToolingError(targetPlatform, req = {}, inventory
 
   // Booting an offline AVD on macOS/Linux uses `android emulator start`.
   // Discovery can still list AVDs via `emulator -list-avds` when that CLI is missing.
+  // Do not treat a missing CLI as fatal when an online emulator already exists:
+  // claiming or waiting for it does not boot.
+  const hasOnlineAndroidEmulator = (inventory.running || []).some(
+    (d) =>
+      (d.platform || "android") === "android" &&
+      d.kind === "emulator" &&
+      d.online,
+  );
   if (
     req.kind !== "physical" &&
     hostPlatform !== "win32" &&
-    probes.androidCliOk === false
+    probes.androidCliOk === false &&
+    (options.requireAndroidCli || !hasOnlineAndroidEmulator)
   ) {
     return "Android CLI ('android') not found on PATH. atc needs it to boot emulators on macOS and Linux. Install the android CLI from https://developer.android.com/tools/releases/cli and add it to PATH.";
   }

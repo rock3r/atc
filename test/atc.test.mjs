@@ -9504,6 +9504,48 @@ test("cli: missing android CLI fails fast with an actionable error instead of an
   }
 });
 
+test("cli: waiting for an online emulator does not require the android CLI", () => {
+  const dir = makeTempStateDir();
+  const runningPixel = {
+    deviceKey: "avd:Pixel_8_Pro",
+    avd: "Pixel_8_Pro",
+    serial: "emulator-5554",
+    kind: "emulator",
+    online: true,
+    ramSizeMb: 2048,
+    requiredRamMb: 3072,
+    snapshots: [],
+    profile: { deviceType: "phone", apiLevel: "android-35" },
+  };
+  const inventory = {
+    host: { totalRamMb: 32768, availableRamMb: 16384, freeDiskMb: 65536, cpuCores: 8 },
+    running: [runningPixel],
+    offline: [],
+    creatable: [],
+    probes: { emulatorListOk: true, adbDevicesOk: true, androidCliOk: false },
+  };
+  const opts = { platform: "darwin", inventory, livenessCheck: () => true };
+  try {
+    const owner = cmdClaim(dir, { session: "owner", avd: "Pixel_8_Pro", wait: 0 }, opts);
+    assert.equal(owner.exitCode, 0, owner.error);
+
+    const noWait = cmdClaim(dir, { session: "waiter", avd: "Pixel_8_Pro", wait: 0 }, opts);
+    assert.equal(noWait.exitCode, 2, noWait.error);
+    assert.equal(/Android CLI/.test(noWait.error || ""), false);
+
+    const waiter = cmdClaim(dir, { session: "waiter", avd: "Pixel_8_Pro", wait: 30 }, {
+      ...opts,
+      yieldOnQueue: true,
+    });
+    assert.equal(waiter.exitCode, 0, waiter.error);
+    assert.equal(waiter.status, "queued");
+    assert.equal(readState(dir).queue.length, 1);
+    assert.equal(/Android CLI/.test(waiter.error || ""), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("spawn: POSIX missing android reports ENOENT instead of empty stderr", {
   skip: process.platform === "win32",
 }, () => {
