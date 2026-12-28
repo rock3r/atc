@@ -677,8 +677,8 @@ export function execHelp(system = null, opName = null) {
   return lines.join("\n") + "\n";
 }
 
-// CLI entry: tokens are the raw argv after `exec`.
-export async function cmdExecTokens(stateDir, tokens, deps, options = {}) {
+// Help-only exec argv never needs a state directory (catalog, system, or one operation).
+export function peekExecHelp(tokens = []) {
   if (tokens.length === 0 || tokens[0] === "--help" || tokens[0] === "-h" || tokens[0] === "help") {
     return { exitCode: 0, help: execHelp() };
   }
@@ -686,7 +686,17 @@ export async function cmdExecTokens(stateDir, tokens, deps, options = {}) {
     return { exitCode: tokens.length === 1 ? EXIT_INVALID : 0, help: execHelp(tokens[0]) };
   }
   const parsed = parseOpArgv(tokens);
-  if (parsed.help) return { exitCode: 0, help: execHelp(OPS[parsed.opName].system, parsed.opName) };
+  if (parsed.help && parsed.opName && OPS[parsed.opName]) {
+    return { exitCode: 0, help: execHelp(OPS[parsed.opName].system, parsed.opName) };
+  }
+  return null;
+}
+
+// CLI entry: tokens are the raw argv after `exec`.
+export async function cmdExecTokens(stateDir, tokens, deps, options = {}) {
+  const helpRes = peekExecHelp(tokens);
+  if (helpRes) return helpRes;
+  const parsed = parseOpArgv(tokens);
   if (parsed.errors.length > 0) {
     const all = [...parsed.errors];
     if (parsed.opName) {

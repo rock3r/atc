@@ -1404,6 +1404,32 @@ export function withProcessGroupSnapshot(snapshot, fn) {
   }
 }
 
+const STATE_DIR_ACCESS_CODES = new Set(["EACCES", "EPERM"]);
+
+export class StateDirError extends Error {
+  constructor(dirPath, cause) {
+    const code = cause?.code || "";
+    const failedPath = cause?.path;
+    const where = failedPath && failedPath !== dirPath ? `${dirPath} (${failedPath})` : dirPath;
+    super(
+      `Cannot access state directory ${where}: ${code || "permission denied"}. ` +
+        `The process lacks permission to stat or write this path (often a sandboxed shell). ` +
+        `Run outside the sandbox or allow access to this shared directory; do not point ATC_STATE_DIR at a private location.`,
+    );
+    this.name = "StateDirError";
+    this.path = dirPath;
+    this.code = code;
+    this.cause = cause;
+  }
+}
+
+function rethrowStateDirAccess(dirPath, err) {
+  if (err && STATE_DIR_ACCESS_CODES.has(err.code)) {
+    throw new StateDirError(dirPath, err);
+  }
+  throw err;
+}
+
 export function resolveStateDir(overrideDir = process.env.ATC_STATE_DIR) {
   let stateDir;
   if (overrideDir && overrideDir.trim()) {
@@ -1438,27 +1464,31 @@ export function resolveStateDir(overrideDir = process.env.ATC_STATE_DIR) {
 }
 
 export function ensureSafeDirectory(dirPath) {
-  const parent = path.dirname(dirPath);
-  if (!fs.existsSync(parent)) {
-    fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
-  }
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
-  }
-  const st = fs.lstatSync(dirPath);
-  if (st.isSymbolicLink() || !st.isDirectory()) {
-    throw new Error(`State directory must be a real directory (not a symlink): ${dirPath}`);
-  }
-  if (process.platform !== "win32" && typeof process.getuid === "function") {
-    const uid = process.getuid();
-    if (st.uid !== uid) {
-      throw new Error(`State directory ${dirPath} is owned by uid ${st.uid}, expected ${uid}`);
+  try {
+    const parent = path.dirname(dirPath);
+    if (!fs.existsSync(parent)) {
+      fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
     }
-    try {
-      fs.chmodSync(dirPath, 0o700);
-    } catch {
-      // Ignore chmod failures on restricted filesystems
+    if (!fs.existsSync(dirPath)) {
+      fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
     }
+    const st = fs.lstatSync(dirPath);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(`State directory must be a real directory (not a symlink): ${dirPath}`);
+    }
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      const uid = process.getuid();
+      if (st.uid !== uid) {
+        throw new Error(`State directory ${dirPath} is owned by uid ${st.uid}, expected ${uid}`);
+      }
+      try {
+        fs.chmodSync(dirPath, 0o700);
+      } catch {
+        // Ignore chmod failures on restricted filesystems
+      }
+    }
+  } catch (err) {
+    rethrowStateDirAccess(dirPath, err);
   }
 }
 
@@ -2074,6 +2104,9 @@ export function acquireLock(
         releaseLock(handle);
       }
     } catch (err) {
+      if (err && STATE_DIR_ACCESS_CODES.has(err.code)) {
+        throw new StateDirError(stateDir, err);
+      }
       if (!err || (err.code !== "EEXIST" && err.code !== "ENOENT")) {
         throw err;
       }
