@@ -113,7 +113,10 @@ export function resolveStableParentPid(startPid = process.ppid, processChain = n
   if (!Number.isInteger(numericStart) || numericStart <= 0) {
     return startPid;
   }
-  const chain = processChain || ancestorProcessCache.get(numericStart) || [];
+  const chain =
+    Array.isArray(processChain) && processChain.length > 0
+      ? processChain
+      : ancestorProcessCache.get(numericStart) || [];
   let candidate = numericStart;
   for (const proc of chain) {
     if (proc.pid !== candidate) break;
