@@ -636,7 +636,7 @@ export function renderExecResult(res, { json = false, write = (s) => process.std
   else if (res.op?.startsWith("snapshot.") && res.exitCode === 0) write(`✓ ${res.op} ${res.snapshot || ""}\n`.replace(/ \n$/, "\n"));
 }
 
-export function execHelp(system = null) {
+export function execHelp(system = null, opName = null) {
   const lines = [];
   if (!system) {
     lines.push(
@@ -651,7 +651,7 @@ export function execHelp(system = null) {
   }
   for (const sys of system ? [system] : SYSTEMS) {
     lines.push(`${sys}:`);
-    for (const op of listOps(sys)) {
+    for (const op of opName ? [OPS[opName]] : listOps(sys)) {
       const verb = op.name.slice(sys.length + 1).replace(/\./g, " ").replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
       const posList = Array.isArray(op.positional) ? op.positional : op.positional ? [op.positional] : [];
       const pos = posList.map((p) => ` <${p}${/\[\]$/.test(op.params[p].type) ? "..." : ""}>`).join("");
@@ -677,14 +677,25 @@ export function execHelp(system = null) {
   return lines.join("\n") + "\n";
 }
 
-// CLI entry: tokens are the raw argv after `exec`.
-export async function cmdExecTokens(stateDir, tokens, deps, options = {}) {
+// Help-only exec argv never needs a state directory (catalog, system, or one operation).
+export function peekExecHelp(tokens = []) {
   if (tokens.length === 0 || tokens[0] === "--help" || tokens[0] === "-h" || tokens[0] === "help") {
     return { exitCode: 0, help: execHelp() };
   }
   if (tokens.length >= 1 && SYSTEMS.includes(tokens[0]) && (tokens[1] === "--help" || tokens[1] === "-h" || tokens.length === 1)) {
     return { exitCode: tokens.length === 1 ? EXIT_INVALID : 0, help: execHelp(tokens[0]) };
   }
+  const parsed = parseOpArgv(tokens);
+  if (parsed.help && parsed.opName && OPS[parsed.opName]) {
+    return { exitCode: 0, help: execHelp(OPS[parsed.opName].system, parsed.opName) };
+  }
+  return null;
+}
+
+// CLI entry: tokens are the raw argv after `exec`.
+export async function cmdExecTokens(stateDir, tokens, deps, options = {}) {
+  const helpRes = peekExecHelp(tokens);
+  if (helpRes) return helpRes;
   const parsed = parseOpArgv(tokens);
   if (parsed.errors.length > 0) {
     const all = [...parsed.errors];

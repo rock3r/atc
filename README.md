@@ -143,7 +143,7 @@ If a step fails, the steps that depend on it are skipped and any claim it made i
 | `atc guide [topic]` | Built-in guides: `workflow` (default), `profiles`, `snapshots`, `multi-agent`, `traps` (`--json` supported). |
 | `atc status [--ios\|--android] [--type <type>] [--api\|--os <spec>] [--forced] [--json]` | Host RAM/disk, emulator/simulator/build slots, devices, leases, queues; `--forced` lists audited `--force` runs. |
 | `atc claim [flags]` | Claim a lease by `--ios`/`--android`, `--type`, `--api`/`--os`, `--play`/`--no-play`, `--avd`, `--udid`, or `--serial`. |
-| `atc exec <system> <op> [args] [--options]` | Run one typed operation. Systems: `gradle`, `bazel`, `xcode`, `android`, `ios`, `snapshot`. `atc exec --help` lists every op and option. |
+| `atc exec <system> <op> [args] [--options]` | Run one typed operation. Systems: `gradle`, `bazel`, `xcode`, `android`, `ios`, `snapshot`. `atc exec --help` lists every op and option, `atc exec <system> <op> --help` just one. |
 | `atc batch [--file <plan.json> \| -] [--validate] [--json]` | Run a JSON plan (DAG) of typed ops sequentially in dependency order. |
 | `atc renew [<target>] [--ios\|--android] [--ttl <sec>]` | Extend an active lease's TTL. |
 | `atc snapshot <list\|save\|load\|delete> [<name>] [--ios\|--android]` | QEMU snapshots (Android) or APFS copy-on-write snapshots (iOS Simulator). Same as `atc exec snapshot …`. |

@@ -27,7 +27,7 @@ import {
   reconcileBuildLease,
 } from "./build.mjs";
 import { readPlanInput, renderBatchResult, runBatch } from "./batch.mjs";
-import { cmdExecTokens, renderExecResult } from "./exec.mjs";
+import { cmdExecTokens, peekExecHelp, renderExecResult } from "./exec.mjs";
 import { GUIDE_TOPICS, cmdGuide } from "./guide.mjs";
 import { handlePreToolUseHook, handleStopHook, readStdinSync } from "./hook.mjs";
 import {
@@ -54,6 +54,7 @@ import {
   randomNonce,
   resolveStateDir,
   sleepSync,
+  StateDirError,
   withLock,
 } from "./lock.mjs";
 import { resolveAuditLogPath } from "./logger.mjs";
@@ -8021,9 +8022,14 @@ export async function cmdBatch(stateDir, flags = {}, options = {}) {
   });
 }
 
+function writeStateDirFailure(err) {
+  const message = err instanceof StateDirError ? err.message : String(err?.message || err);
+  process.stderr.write(`[atc] ${message}\n`);
+  return 1;
+}
+
 export async function runCli(argv = process.argv.slice(2), env = process.env, options = {}) {
   const parsed = parseCliArgs(argv);
-  const stateDir = resolveStateDir(env.ATC_STATE_DIR);
 
   if (parsed.flags.version || parsed.flags.v || parsed.subcommand === "version") {
     if (parsed.flags.json) {
@@ -8070,40 +8076,57 @@ export async function runCli(argv = process.argv.slice(2), env = process.env, op
     return 0;
   }
 
-  switch (parsed.subcommand) {
-    case "guide": {
-      const unknownFlagErr = validateCommandFlags(parsed.flags, GUIDE_ALLOWED_FLAGS, "guide");
-      if (unknownFlagErr) {
-        process.stderr.write(`[atc] ${unknownFlagErr}\n`);
-        return 1;
-      }
-      if (
-        parsed.positionals.length > 1 ||
-        (parsed.positionals.length > 0 && parsed.flags.topic !== undefined)
-      ) {
-        const extra =
-          parsed.positionals.length > 1 ? parsed.positionals[1] : parsed.positionals[0];
-        process.stderr.write(`[atc] Unexpected argument "${extra}" for "atc guide".\n`);
-        return 1;
-      }
-      const topicArg =
-        parsed.positionals[0] ||
-        (typeof parsed.flags.topic === "string" ? parsed.flags.topic : "workflow");
-      const res = cmdGuide(topicArg);
-      if (res.exitCode !== 0) {
-        process.stderr.write(`[atc] ${res.error}\n`);
-        return res.exitCode;
-      }
-      if (parsed.flags.json) {
-        process.stdout.write(
-          JSON.stringify({ topic: res.topic, topics: res.topics, text: res.text }, null, 2) + "\n",
-        );
-      } else {
-        process.stdout.write(res.text.endsWith("\n") ? res.text : res.text + "\n");
-      }
-      return 0;
+  if (parsed.subcommand === "guide") {
+    const unknownFlagErr = validateCommandFlags(parsed.flags, GUIDE_ALLOWED_FLAGS, "guide");
+    if (unknownFlagErr) {
+      process.stderr.write(`[atc] ${unknownFlagErr}\n`);
+      return 1;
     }
+    if (
+      parsed.positionals.length > 1 ||
+      (parsed.positionals.length > 0 && parsed.flags.topic !== undefined)
+    ) {
+      const extra =
+        parsed.positionals.length > 1 ? parsed.positionals[1] : parsed.positionals[0];
+      process.stderr.write(`[atc] Unexpected argument "${extra}" for "atc guide".\n`);
+      return 1;
+    }
+    const topicArg =
+      parsed.positionals[0] ||
+      (typeof parsed.flags.topic === "string" ? parsed.flags.topic : "workflow");
+    const res = cmdGuide(topicArg);
+    if (res.exitCode !== 0) {
+      process.stderr.write(`[atc] ${res.error}\n`);
+      return res.exitCode;
+    }
+    if (parsed.flags.json) {
+      process.stdout.write(
+        JSON.stringify({ topic: res.topic, topics: res.topics, text: res.text }, null, 2) + "\n",
+      );
+    } else {
+      process.stdout.write(res.text.endsWith("\n") ? res.text : res.text + "\n");
+    }
+    return 0;
+  }
 
+  if (parsed.subcommand === "exec") {
+    const execIdx = argv.indexOf("exec");
+    const helpRes = peekExecHelp(argv.slice(execIdx + 1));
+    if (helpRes) {
+      (helpRes.exitCode === 0 ? process.stdout : process.stderr).write(helpRes.help);
+      return helpRes.exitCode;
+    }
+  }
+
+  let stateDir;
+  try {
+    stateDir = resolveStateDir(env.ATC_STATE_DIR);
+  } catch (err) {
+    return writeStateDirFailure(err);
+  }
+
+  try {
+  switch (parsed.subcommand) {
     case "claim": {
       if (parsed.positionals.length > 0) {
         process.stderr.write(
@@ -8401,5 +8424,9 @@ export async function runCli(argv = process.argv.slice(2), env = process.env, op
       process.stderr.write(`[atc] Unknown subcommand "${parsed.subcommand}". Run "atc --help" for usage.\n`);
       return 1;
     }
+  }
+  } catch (err) {
+    if (err instanceof StateDirError) return writeStateDirFailure(err);
+    throw err;
   }
 }

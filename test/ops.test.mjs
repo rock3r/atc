@@ -930,6 +930,14 @@ test("parseOpArgv: separated leading-dash passthrough values are consumed for ru
 });
 
 
+test("parseOpArgv: --help is help as an option of its own, not as a passthrough value", () => {
+  assert.equal(parseOpArgv(["bazel", "run", "//tools:gen", "--help"]).help, true);
+  const r = parseOpArgv(["bazel", "run", "//tools:gen", "--run-arg", "--help", "--run-arg=-h"]);
+  assert.equal(r.help, undefined);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.params.runArgs, ["--help", "-h"]);
+});
+
 test("parseOpArgv: --no-<flag> negates exec-level boolean selectors", () => {
   const r = parseOpArgv(["gradle", "tasks", "connectedCheck", "--claim", "--no-play"]);
   assert.deepEqual(r.errors, []);

@@ -428,7 +428,7 @@ Android emulators boot full QEMU virtual machines with dedicated guest RAM, whil
 
 ## Commands and exit codes map every failure to one action
 
-Run `atc guide [workflow|profiles|snapshots|multi-agent|traps]` at any time to read the built-in CLI guides, and `atc exec --help` for the operation catalog.
+Run `atc guide [workflow|profiles|snapshots|multi-agent|traps]` at any time to read the built-in CLI guides, and `atc exec --help` for the operation catalog (`atc exec <system> <operation> --help` for one operation).
 
 | Command | What it does |
 |---|---|

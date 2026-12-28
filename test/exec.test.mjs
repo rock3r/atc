@@ -431,6 +431,29 @@ test("execHelp lists every system and the feature request link", () => {
   assert.match(h, /github\.com\/rock3r\/atc\/issues/);
 });
 
+test("exec: --help and -h after an operation print the usage of that operation", async () => {
+  const s = setup();
+  try {
+    const run = (...tokens) => cmdExec(s.stateDir, tokens, { env: s.env, cwd: s.proj, host: HOST });
+    for (const [tokens, usage] of [
+      [["gradle", "tasks", "--help"], /atc exec gradle tasks <tasks\.\.\.> .*--property\? <key=value> \(repeatable\)/],
+      [["gradle", "tasks", "build", "--bogus", "-h"], /atc exec gradle tasks /],
+      [["xcode", "test", "-h"], /atc exec xcode test .*--scheme </],
+      [["android", "prop", "get", "--help"], /atc exec android prop get <key>/],
+    ]) {
+      const res = await run(...tokens);
+      assert.equal(res.exitCode, 0, tokens.join(" "));
+      assert.match(res.help, usage);
+      assert.equal(res.help.match(/^ {2}atc exec /gm).length, 1, "only the operation asked for");
+    }
+    const afterDashes = await run("bazel", "run", "//tools:gen", "--", "--help");
+    assert.equal(afterDashes.help, undefined);
+    assert.equal(afterDashes.exitCode, 7);
+  } finally {
+    fs.rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
 test("exec: two in-process builds on one workspace serialize without blocking the event loop", { skip: !posix }, async () => {
   const s = setup();
   try {
