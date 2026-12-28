@@ -1512,27 +1512,7 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
   const initialState = readState(stateDir);
   const initialCfg = initialState.config || DEFAULT_CONFIG;
   let inventoryEpoch = initialState.fleetEpoch || 0;
-  let discoveryStartedAtMs = Date.now();
-  let rawInventory =
-    options.inventory ||
-    discoverTargetFleet({
-      targetPlatform: resolvedPlatform,
-      stateDir,
-      runner,
-      avdHome,
-      cfg: initialCfg,
-      platform: options.platform,
-      env: options.env || process.env,
-    });
-  let inventory = options.inventory
-    ? rawInventory
-    : {
-        ...rawInventory,
-        discoveredAtMs: rawInventory.discoveredAtMs ?? discoveryStartedAtMs,
-        fleetEpoch: rawInventory.fleetEpoch ?? inventoryEpoch,
-      };
-  const startWaitMs = Date.now();
-  let retainedTicketTiming = null;
+  let retainedTicketTiming = options.retainedTicketTiming || null;
   let emittedRecoveryFallbackWarning = false;
   const heartbeatQueuedTicket = () => {
     if (!retainedTicketTiming?.ticketId) return;
@@ -1552,6 +1532,28 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
       // Best-effort queue heartbeat during discovery
     }
   };
+  if (retainedTicketTiming) heartbeatQueuedTicket();
+  let discoveryStartedAtMs = Date.now();
+  let rawInventory =
+    options.inventory ||
+    discoverTargetFleet({
+      targetPlatform: resolvedPlatform,
+      stateDir,
+      runner,
+      avdHome,
+      cfg: initialCfg,
+      platform: options.platform,
+      env: options.env || process.env,
+      onProgress: retainedTicketTiming ? heartbeatQueuedTicket : undefined,
+    });
+  let inventory = options.inventory
+    ? rawInventory
+    : {
+        ...rawInventory,
+        discoveredAtMs: rawInventory.discoveredAtMs ?? discoveryStartedAtMs,
+        fleetEpoch: rawInventory.fleetEpoch ?? inventoryEpoch,
+      };
+  const startWaitMs = Date.now();
 
   while (true) {
     let txOutcome;

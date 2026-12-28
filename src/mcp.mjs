@@ -94,6 +94,7 @@ async function runMcpClaim(stateDir, id, args, callOptions) {
   });
   const claimOpts = { ...callOptions, signal: ac.signal, yieldOnQueue: waitSec > 0 };
   const startedAtMs = Date.now();
+  let retainedTicketTiming = null;
   try {
     while (!ac.signal.aborted) {
       const remainingMs = waitSec * 1000 - (Date.now() - startedAtMs);
@@ -104,10 +105,18 @@ async function runMcpClaim(stateDir, id, args, callOptions) {
       const res = cmdClaim(
         stateDir,
         { ...flags, wait: waitSec > 0 ? Math.max(remainingMs / 1000, 0.001) : 0 },
-        claimOpts,
+        { ...claimOpts, retainedTicketTiming },
       );
       if (res.status !== "queued") {
         return mcpToolReply(id, res);
+      }
+      if (res.ticket) {
+        retainedTicketTiming = {
+          ticketId: res.ticket.ticketId,
+          enqueuedAtMs: res.ticket.enqueuedAtMs,
+          starvationDeadlineMs: res.ticket.starvationDeadlineMs,
+          queueSeq: res.ticket.queueSeq,
+        };
       }
       const hbMs = Math.max(100, Math.floor(((res.hbTimeoutSec || 10) * 1000) / 4));
       const sleepMs = Math.min(900 + Math.floor(Math.random() * 200), hbMs, Math.max(0, remainingMs));
