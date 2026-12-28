@@ -693,6 +693,7 @@ export function discoverFleet({
   const emuListRes = runner("android", ["emulator", "list", "--long"], { timeoutMs: 8000 });
   notifyProgress();
   let emulatorListOk = emuListRes.status === 0;
+  const androidCliOk = !isAndroidEmulatorCliUnavailable(emuListRes, platform);
   let emulatorListErrorCode = emuListRes.error?.code || null;
   let emulatorListStderr = `${emuListRes.stderr || ""} ${emuListRes.stdout || ""}`.trim();
   const onlineSerials = new Set();
@@ -869,6 +870,7 @@ export function discoverFleet({
       emulatorListOk,
       emulatorListErrorCode,
       emulatorListStderr,
+      androidCliOk,
       adbDevicesOk,
       adbDevicesErrorCode,
       adbDevicesStderr,

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { readHostResources } from "./android.mjs";
 import { runCommandSync } from "./spawn.mjs";
-import { DEFAULT_CONFIG } from "./state.mjs";
+import { DEFAULT_CONFIG, matchesProfile } from "./state.mjs";
 
 export const IOS_UDID_REGEX =
   /^(?:[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})$/;
@@ -687,22 +687,46 @@ export function diagnosePlatformToolingError(targetPlatform, req = {}, inventory
     return null;
   }
 
-  // Android pre-flight checks (only when real discovery probes ran and returned 0 devices)
+  // Android pre-flight checks (only when real discovery probes ran)
   if (!inventory?.probes) return null;
+
+  // Booting an offline AVD on macOS/Linux uses `android emulator start`.
+  // Discovery can still list AVDs via `emulator -list-avds` when that CLI is missing.
+  // That CLI is only required when this request cannot be satisfied by an
+  // already-online Android device (emulator or physical).
+  const canUseOnlineAndroid = (inventory.running || []).some(
+    (d) =>
+      (d.platform || "android") === "android" &&
+      d.online &&
+      matchesProfile(d, req),
+  );
+  if (
+    req.kind !== "physical" &&
+    hostPlatform !== "win32" &&
+    probes.androidCliOk === false &&
+    (options.requireAndroidCli || !canUseOnlineAndroid)
+  ) {
+    return "Android CLI ('android') not found on PATH. atc needs it to boot emulators on macOS and Linux. Install the android CLI from https://developer.android.com/tools/releases/cli and add it to PATH.";
+  }
+
   const totalDevices = (inventory.running || []).length + (inventory.offline || []).length;
   if (totalDevices > 0) return null;
 
+  const adbErrorCode = probes.adbDevicesErrorCode || probes.adbErrorCode;
+  const adbStderr = probes.adbDevicesStderr || probes.adbStderr || "";
   if (
-    probes.adbErrorCode === "ENOENT" ||
-    /command not found|not recognized/i.test(String(probes.adbStderr || ""))
+    adbErrorCode === "ENOENT" ||
+    /command not found|not recognized/i.test(String(adbStderr))
   ) {
     return "Android Debug Bridge ('adb') not found on PATH. Install Android SDK platform-tools and add it to PATH.";
   }
+  const emuListErrorCode = probes.emulatorListErrorCode || probes.emuListErrorCode;
+  const emuListStderr = probes.emulatorListStderr || probes.emuListStderr || "";
   if (
     req.kind !== "physical" &&
     probes.emulatorListOk === false &&
-    (probes.emuListErrorCode === "ENOENT" ||
-      /command not found|not recognized/i.test(String(probes.emuListStderr || "")))
+    (emuListErrorCode === "ENOENT" ||
+      /command not found|not recognized/i.test(String(emuListStderr)))
   ) {
     return "Android CLI ('android') and SDK 'emulator' not found on PATH. Install the Android CLI or add $ANDROID_HOME/emulator and $ANDROID_HOME/platform-tools to PATH.";
   }

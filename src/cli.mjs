@@ -58,7 +58,7 @@ import {
 } from "./lock.mjs";
 import { resolveAuditLogPath } from "./logger.mjs";
 import { startMcpServer } from "./mcp.mjs";
-import { prepareOpChildInvocation, runCommandSync, spawnWithHeartbeat } from "./spawn.mjs";
+import { formatCommandFailure, prepareOpChildInvocation, runCommandSync, spawnWithHeartbeat } from "./spawn.mjs";
 import {
   DEFAULT_CONFIG,
   addLeaseWorker,
@@ -1512,27 +1512,7 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
   const initialState = readState(stateDir);
   const initialCfg = initialState.config || DEFAULT_CONFIG;
   let inventoryEpoch = initialState.fleetEpoch || 0;
-  let discoveryStartedAtMs = Date.now();
-  let rawInventory =
-    options.inventory ||
-    discoverTargetFleet({
-      targetPlatform: resolvedPlatform,
-      stateDir,
-      runner,
-      avdHome,
-      cfg: initialCfg,
-      platform: options.platform,
-      env: options.env || process.env,
-    });
-  let inventory = options.inventory
-    ? rawInventory
-    : {
-        ...rawInventory,
-        discoveredAtMs: rawInventory.discoveredAtMs ?? discoveryStartedAtMs,
-        fleetEpoch: rawInventory.fleetEpoch ?? inventoryEpoch,
-      };
-  const startWaitMs = Date.now();
-  let retainedTicketTiming = null;
+  let retainedTicketTiming = options.retainedTicketTiming || null;
   let emittedRecoveryFallbackWarning = false;
   const heartbeatQueuedTicket = () => {
     if (!retainedTicketTiming?.ticketId) return;
@@ -1552,6 +1532,28 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
       // Best-effort queue heartbeat during discovery
     }
   };
+  if (retainedTicketTiming) heartbeatQueuedTicket();
+  let discoveryStartedAtMs = Date.now();
+  let rawInventory =
+    options.inventory ||
+    discoverTargetFleet({
+      targetPlatform: resolvedPlatform,
+      stateDir,
+      runner,
+      avdHome,
+      cfg: initialCfg,
+      platform: options.platform,
+      env: options.env || process.env,
+      onProgress: retainedTicketTiming ? heartbeatQueuedTicket : undefined,
+    });
+  let inventory = options.inventory
+    ? rawInventory
+    : {
+        ...rawInventory,
+        discoveredAtMs: rawInventory.discoveredAtMs ?? discoveryStartedAtMs,
+        fleetEpoch: rawInventory.fleetEpoch ?? inventoryEpoch,
+      };
+  const startWaitMs = Date.now();
 
   while (true) {
     let txOutcome;
@@ -1704,6 +1706,11 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
           });
           const ttlSec = clampTtlSec(rawTtl, state.config);
           const ttlMs = ttlSec * 1000;
+
+          if (options.signal?.aborted) {
+            state.queue = (state.queue || []).filter((t) => t.sessionId !== identity.sessionId);
+            return { mutated: true, value: { status: "cancelled" } };
+          }
 
           let reconciledMutated = reconcileOfflineLeases(
             state,
@@ -2278,6 +2285,28 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
           if (selection.priority !== null) {
             const dev = selection.candidate;
             const devPlat = dev.platform || "android";
+            const needsAndroidCliBoot =
+              devPlat === "android" &&
+              dev.kind === "emulator" &&
+              !dev.online &&
+              (options.platform || process.platform) !== "win32";
+            if (needsAndroidCliBoot) {
+              const bootToolErr = diagnosePlatformToolingError(
+                "android",
+                req,
+                effectiveInventory,
+                {
+                  platform: options.platform || process.platform,
+                  requireAndroidCli: true,
+                },
+              );
+              if (bootToolErr) {
+                return {
+                  mutated: reconciledMutated,
+                  value: { status: "env_error", error: bootToolErr },
+                };
+              }
+            }
             const existingOwnLease =
               state.leases[dev.deviceKey]?.sessionId === identity.sessionId &&
               state.leases[dev.deviceKey]?.state === "active"
@@ -2514,6 +2543,10 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
       };
     }
 
+    if (txOutcome.status === "cancelled") {
+      return { exitCode: 1, error: "Claim wait cancelled." };
+    }
+
     if (txOutcome.status === "stale_inventory") {
       const refreshedState = readState(stateDir);
       inventoryEpoch = refreshedState.fleetEpoch || 0;
@@ -2746,12 +2779,35 @@ export function cmdClaim(stateDir, flags = {}, options = {}) {
       });
     }
 
+    if (txOutcome.status === "queued" && options.yieldOnQueue) {
+      return {
+        exitCode: 0,
+        status: "queued",
+        ticket: txOutcome.ticket,
+        hbTimeoutSec: txOutcome.hbTimeoutSec,
+      };
+    }
+
     // Two-Stage Poll Loop (§5.3 Step 6)
     let tick = 0;
     let pollSleepCapMs = Math.max(100, Math.floor(((txOutcome.hbTimeoutSec || 10) * 1000) / 4));
+    const sleepFn = options.sleep || sleepSync;
     while (true) {
       const baseSleepMs = 900 + Math.floor(Math.random() * 200);
-      sleepSync(Math.min(baseSleepMs, pollSleepCapMs));
+      sleepFn(Math.min(baseSleepMs, pollSleepCapMs));
+      if (options.signal?.aborted) {
+        withStateTransaction(
+          stateDir,
+          (state) => {
+            const sessionId = txOutcome.ticket?.sessionId;
+            const before = (state.queue || []).length;
+            state.queue = (state.queue || []).filter((t) => t.sessionId !== sessionId);
+            return { mutated: before !== (state.queue || []).length };
+          },
+          options,
+        );
+        return { exitCode: 1, error: "Claim wait cancelled." };
+      }
       tick++;
       const stageA = withStateTransaction(stateDir, (state, { now }) => {
         const ticket = state.queue.find((t) => t.ticketId === txOutcome.ticket.ticketId);
@@ -3523,8 +3579,19 @@ function executeBootOrPrepOutsideLock(stateDir, txOutcome, req, execOptions = {}
             partialBootNeedsStop = true;
           }
         }
+        const bootDetail = formatCommandFailure(bootRes);
+        const missingAndroidCli =
+          !isWin &&
+          isAndroidEmulatorCliUnavailable(bootRes, isWin ? "win32" : platform);
         throw new Error(
-          `Failed to boot emulator ${candidate.avd}: ${(bootRes.stderr || bootRes.stdout || "").trim()}`,
+          missingAndroidCli
+            ? `Failed to boot emulator ${candidate.avd}: ${diagnosePlatformToolingError(
+                "android",
+                req,
+                { probes: { androidCliOk: false } },
+                { platform: isWin ? "win32" : platform },
+              ) || bootDetail}`
+            : `Failed to boot emulator ${candidate.avd}: ${bootDetail}`,
         );
       }
       bootedNewEmulator = true;
@@ -7565,11 +7632,24 @@ export function cmdStatus(stateDir, flags = {}, options = {}) {
       const creatable = (inventory.creatable || []).filter((d) =>
         matchesProfile({ ...d, kind: d.kind || "emulator" }, req),
       );
+      const hostPlat = options.platform || process.platform;
+      const diagnostics = [];
+      if (statusPlatform === "android" || statusPlatform === "all") {
+        const androidDiag = diagnosePlatformToolingError("android", req, inventory, {
+          platform: hostPlat,
+        });
+        if (androidDiag) diagnostics.push(androidDiag);
+      }
+      if (statusPlatform === "ios" || statusPlatform === "all") {
+        const iosDiag = diagnosePlatformToolingError("ios", req, inventory, { platform: hostPlat });
+        if (iosDiag) diagnostics.push(iosDiag);
+      }
 
       return {
         mutated: true,
         value: {
           exitCode: 0,
+          diagnostics,
           hostCapacity: {
             ...inventory.host,
             usedSlots,
@@ -8286,6 +8366,9 @@ export async function runCli(argv = process.argv.slice(2), env = process.env, op
         process.stdout.write(`  Queue   (${res.queue.length}): ${res.queue.map((q) => q.ticketId).join(", ") || "none"}\n`);
         process.stdout.write(`  Builds  (${Object.keys(res.buildLeases || {}).length}): ${Object.keys(res.buildLeases || {}).join(", ") || "none"}\n`);
         process.stdout.write(`  BQueue  (${(res.buildQueue || []).length}): ${(res.buildQueue || []).map((q) => q.ticketId).join(", ") || "none"}\n`);
+        for (const diagnostic of res.diagnostics || []) {
+          process.stdout.write(`  Diagnostic: ${diagnostic}\n`);
+        }
       }
       return 0;
     }
