@@ -8023,7 +8023,8 @@ export async function cmdBatch(stateDir, flags = {}, options = {}) {
 
 export async function runCli(argv = process.argv.slice(2), env = process.env, options = {}) {
   const parsed = parseCliArgs(argv);
-  const stateDir = resolveStateDir(env.ATC_STATE_DIR);
+  // Guide topics are packaged markdown; they must not touch the state directory.
+  const stateDir = parsed.subcommand === "guide" ? null : resolveStateDir(env.ATC_STATE_DIR);
 
   if (parsed.flags.version || parsed.flags.v || parsed.subcommand === "version") {
     if (parsed.flags.json) {
@@ -8039,13 +8040,14 @@ export async function runCli(argv = process.argv.slice(2), env = process.env, op
       parsed.subcommand === "help" ? parsed.positionals[0] : parsed.subcommand;
     if (helpTopic === "guide") {
       process.stdout.write(
-        `Usage: atc guide [workflow|profiles|snapshots|multi-agent|traps] [--json]\n\n` +
+        `Usage: atc guide [workflow|profiles|snapshots|multi-agent|traps|skill] [--json]\n\n` +
           `Without a topic, prints the workflow guide. Read it before your first claim.\n\n` +
           `  workflow     claim -> exec -> snapshot -> free loop, rules, and done checklist\n` +
           `  profiles     3-tier fleet discovery, profile flags, and physical device safety\n` +
           `  snapshots    QEMU/APFS snapshots, wipe/cold/reset-app flags, and RAM/disk guardrails\n` +
           `  multi-agent  session identity, warm-affinity queue, hooks, and MCP\n` +
-          `  traps        common Android/iOS/multi-agent failure modes and how atc fixes them\n`,
+          `  traps        common Android/iOS/multi-agent failure modes and how atc fixes them\n` +
+          `  skill        SKILL.md bundled with this atc install (not a versioned plugin cache path)\n`,
       );
       return 0;
     }
@@ -8053,7 +8055,7 @@ export async function runCli(argv = process.argv.slice(2), env = process.env, op
       `Agent Traffic Control (atc)\n\n` +
         `ATC runs allowlisted typed operations for builds and devices. It never runs shell commands.\n\n` +
         `Usage:\n` +
-        `  atc guide [workflow|profiles|snapshots|multi-agent|traps] [--json]\n` +
+        `  atc guide [workflow|profiles|snapshots|multi-agent|traps|skill] [--json]\n` +
         `  atc claim [--ios|--android|--platform <p>] [--type <type>] [--api|--os <spec>] [--play|--no-play] [--snapshot-load <name>] [--ttl <sec>] [--wait <sec>]\n` +
         `  atc free [<target>] [--snapshot-save <name>] [--snapshot-load <name>] [--stop]\n` +
         `  atc renew [<target>] [--ttl <sec>]\n` +

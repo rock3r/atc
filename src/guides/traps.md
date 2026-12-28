@@ -1,6 +1,6 @@
 # atc traps & troubleshooting
 
-Guides: `workflow` · `profiles` · `snapshots` · `multi-agent` · `traps` (this page) (`atc guide <topic>`).
+Guides: `workflow` · `profiles` · `snapshots` · `multi-agent` · `traps` (this page) · `skill` (`atc guide <topic>`).
 
 ## Common Android, iOS & multi-agent traps
 

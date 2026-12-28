@@ -65,7 +65,7 @@ Android ops that need a remote shell (`launch`, `clear-data`, `permission`, `pro
 | Batch executor | `src/batch.mjs` | Sequential DAG execution, claim reuse and release, `--validate` dry runs. |
 | Build requirements & scheduler | `src/ops/requirements.mjs`, `src/build.mjs` | Workspace keys, Gradle/Bazel/Xcode resource resolution on literal argv, build pool, queue selection, RAM admission, warm daemon probes, draining. |
 | Config parsers | `src/parsers.mjs` | `gradle.properties` and `.bazelrc` parsing. |
-| Built-in guides | `src/guide.mjs`, `src/guides/*.md` | Markdown topics served by `atc guide` and `atc_guide`. |
+| Built-in guides | `src/guide.mjs`, `src/guides/*.md`, `skills/atc/SKILL.md` | Markdown topics served by `atc guide` and `atc_guide`, including the packaged skill. |
 | Atomic lock | `src/lock.mjs` | Directory mutex, `owner.json` nonce check, stale-lock breaking, atomic writes, lock-depth tracking. |
 | State & scheduler | `src/state.mjs` | Schema validation, corruption quarantine, dead-PID GC, session identity ladder, profile matching, warm-affinity queue, forced-run records. |
 | Android / iOS probes | `src/android.mjs`, `src/ios.mjs` | Discovery, boot/stop/snapshot helpers, RAM/disk admission. |

@@ -22,7 +22,10 @@ Check that the CLI runs and lists devices:
 atc --help
 atc status
 atc guide
+atc guide skill
 ```
+
+Once `atc` is on `PATH`, load the skill with `atc guide skill` (or the host's current skill list). Do not hardcode versioned plugin cache paths such as `~/.codex/plugins/cache/atc/atc/<version>/skills/atc/SKILL.md` — they go stale after upgrades.
 
 ## 2. Install the agent plugin and hooks
 

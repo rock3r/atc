@@ -134,7 +134,7 @@ try {
   const helpRun = run(process.execPath, [primaryCli, "--help"]);
   if (
     helpRun.status !== 0 ||
-    !helpRun.stdout.includes("atc guide [workflow|profiles|snapshots|multi-agent|traps]") ||
+    !helpRun.stdout.includes("atc guide [workflow|profiles|snapshots|multi-agent|traps|skill]") ||
     helpRun.stderr.length > 0
   ) {
     throw new Error(`packaged atc --help failed: ${helpRun.stderr || helpRun.stdout}`);
@@ -158,6 +158,16 @@ try {
   const guidePayload = JSON.parse(guideJsonRun.stdout);
   if (guidePayload.topic !== "traps" || !guidePayload.text?.includes("EINVALID_OP")) {
     throw new Error(`unexpected packaged guide JSON payload: ${guideJsonRun.stdout}`);
+  }
+
+  const guideSkillRun = run(process.execPath, [primaryCli, "guide", "skill"]);
+  if (
+    guideSkillRun.status !== 0 ||
+    !guideSkillRun.stdout.includes("# Agent Traffic Control") ||
+    !guideSkillRun.stdout.includes("atc guide skill") ||
+    guideSkillRun.stderr.length > 0
+  ) {
+    throw new Error(`packaged atc guide skill failed: ${guideSkillRun.stderr || guideSkillRun.stdout}`);
   }
 
   const execHelpRun = run(process.execPath, [primaryCli, "exec", "--help"]);

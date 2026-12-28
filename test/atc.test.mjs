@@ -6271,8 +6271,8 @@ test("regression: Astra review #20 hardening (offline lock safety, state I/O vs 
 test("guide, docs, skill, and plugin manifests: built-in guide topics, MCP atc_guide, and multi-host plugin packaging", async () => {
   const dir = makeTempStateDir();
   try {
-    // 1. Default topic is workflow, and all 5 canonical topics load cleanly
-    assert.deepEqual(GUIDE_TOPICS, ["workflow", "profiles", "snapshots", "multi-agent", "traps"]);
+    // 1. Default topic is workflow, and all canonical topics load cleanly
+    assert.deepEqual(GUIDE_TOPICS, ["workflow", "profiles", "snapshots", "multi-agent", "traps", "skill"]);
     const defaultGuide = cmdGuide();
     assert.equal(defaultGuide.exitCode, 0);
     assert.equal(defaultGuide.topic, "workflow");
@@ -6286,16 +6286,23 @@ test("guide, docs, skill, and plugin manifests: built-in guide topics, MCP atc_g
       assert.ok(res.text.length > 200, `Expected non-empty markdown for topic ${topic}`);
     }
 
+    const rootDir = new URL("../", import.meta.url);
+    const skillFileText = fs.readFileSync(new URL("skills/atc/SKILL.md", rootDir), "utf8");
+    const skillGuide = cmdGuide("skill");
+    assert.equal(skillGuide.text, skillFileText);
+    assert.match(skillGuide.text, /atc guide skill/);
+
     // 2. Convenient aliases resolve to canonical topics
     assert.equal(cmdGuide("devices").topic, "profiles");
     assert.equal(cmdGuide("snapshot").topic, "snapshots");
     assert.equal(cmdGuide("queue").topic, "multi-agent");
     assert.equal(cmdGuide("troubleshooting").topic, "traps");
+    assert.equal(cmdGuide("skills").topic, "skill");
 
     // 3. Unknown guide topic returns exitCode 1 with actionable message
     const badGuide = cmdGuide("nonexistent-topic");
     assert.equal(badGuide.exitCode, 1);
-    assert.match(badGuide.error, /Unknown guide "nonexistent-topic": choose one of workflow, profiles, snapshots, multi-agent, traps/);
+    assert.match(badGuide.error, /Unknown guide "nonexistent-topic": choose one of workflow, profiles, snapshots, multi-agent, traps, skill/);
 
     // 4. CLI runCli guide and help guide
     const helpGuideExit = await runCli(["help", "guide"], { ATC_STATE_DIR: dir });
@@ -6321,16 +6328,26 @@ test("guide, docs, skill, and plugin manifests: built-in guide topics, MCP atc_g
     assert.equal(mcpGuidePayload.exitCode, 0);
     assert.equal(mcpGuidePayload.topic, "profiles");
     assert.match(mcpGuidePayload.text, /Three-tier fleet discovery/);
+    const mcpSkillResp = handleMcpRequest(dir, {
+      jsonrpc: "2.0",
+      id: 12,
+      method: "tools/call",
+      params: { name: "atc_guide", arguments: { topic: "skill" } },
+    });
+    assert.equal(mcpSkillResp.result.isError, false);
+    const mcpSkillPayload = JSON.parse(mcpSkillResp.result.content[0].text);
+    assert.equal(mcpSkillPayload.topic, "skill");
+    assert.equal(mcpSkillPayload.text, skillFileText);
 
     // 6. Verify skill, user guide, and plugin manifests exist and are valid
-    const rootDir = new URL("../", import.meta.url);
     const skillText = fs.readFileSync(new URL("skills/atc/SKILL.md", rootDir), "utf8");
-    assert.match(skillText, /atc guide/);
+    assert.match(skillText, /atc guide skill/);
     const installRefText = fs.readFileSync(new URL("skills/atc/references/install.md", rootDir), "utf8");
     assert.match(installRefText, /npm install -g @rock3r\/atc/);
+    assert.match(installRefText, /atc guide skill/);
     const userGuideText = fs.readFileSync(new URL("docs/user-guide.md", rootDir), "utf8");
     assert.match(userGuideText, /# `atc` user guide/);
-    assert.match(userGuideText, /atc guide/);
+    assert.match(userGuideText, /atc guide skill/);
     const archText = fs.readFileSync(new URL("docs/architecture.md", rootDir), "utf8");
     assert.match(archText, /# atc architecture/);
     assert.match(archText, /atc\.lock/);
@@ -6598,6 +6615,51 @@ test("guide, docs, skill, and plugin manifests: built-in guide topics, MCP atc_g
     assert.equal(versionExit, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("atc guide skill prints packaged SKILL.md without touching the state directory", async () => {
+  const skillText = fs.readFileSync(new URL("../skills/atc/SKILL.md", import.meta.url), "utf8");
+  const expected = skillText.endsWith("\n") ? skillText : `${skillText}\n`;
+  const out = [];
+  const err = [];
+  const origOut = process.stdout.write;
+  const origErr = process.stderr.write;
+  const capture = (bucket) => (chunk, encoding, cb) => {
+    bucket.push(String(chunk));
+    if (typeof encoding === "function") encoding();
+    else if (typeof cb === "function") cb();
+    return true;
+  };
+  process.stdout.write = capture(out);
+  process.stderr.write = capture(err);
+  try {
+    // A relative ATC_STATE_DIR would throw in resolveStateDir. Guide must skip it.
+    const skillExit = await runCli(["guide", "skill"], { ATC_STATE_DIR: "not-an-absolute-path" });
+    assert.equal(skillExit, 0);
+    assert.equal(out.join(""), expected);
+    assert.equal(err.join(""), "");
+
+    out.length = 0;
+    err.length = 0;
+    const jsonExit = await runCli(["guide", "skill", "--json"], { ATC_STATE_DIR: "not-an-absolute-path" });
+    assert.equal(jsonExit, 0);
+    assert.equal(err.join(""), "");
+    const payload = JSON.parse(out.join(""));
+    assert.equal(payload.topic, "skill");
+    assert.deepEqual(payload.topics, GUIDE_TOPICS);
+    assert.equal(payload.text, skillText);
+
+    out.length = 0;
+    err.length = 0;
+    const helpExit = await runCli(["guide", "--help"], { ATC_STATE_DIR: "not-an-absolute-path" });
+    assert.equal(helpExit, 0);
+    assert.match(out.join(""), /atc guide \[workflow\|profiles\|snapshots\|multi-agent\|traps\|skill\]/);
+    assert.match(out.join(""), /SKILL\.md bundled with this atc install/);
+    assert.equal(err.join(""), "");
+  } finally {
+    process.stdout.write = origOut;
+    process.stderr.write = origErr;
   }
 });
 

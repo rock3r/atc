@@ -1,6 +1,6 @@
 # atc multi-agent coordination, queueing, hooks & MCP
 
-Guides: `workflow` · `profiles` · `snapshots` · `multi-agent` (this page) · `traps` (`atc guide <topic>`).
+Guides: `workflow` · `profiles` · `snapshots` · `multi-agent` (this page) · `traps` · `skill` (`atc guide <topic>`).
 
 ## 1. Cooperative coordination and the 6-step session identity ladder
 
@@ -72,4 +72,4 @@ Agents that prefer structured JSON-RPC tools can run `atc mcp` (or load `.mcp.js
 | `atc_renew` | Extend an active lease TTL (supports `ios` / `android` filter for KMP sessions). |
 | `atc_snapshot` | `list`, `save`, `load`, or `delete` QEMU or APFS snapshots. |
 | `atc_free` | Release a lease (supports `ios` / `android` filter, `snapshotSave`, `snapshotLoad`, or `stop`). |
-| `atc_guide` | Read built-in guides (`workflow`, `profiles`, `snapshots`, `multi-agent`, `traps`). |
+| `atc_guide` | Read built-in guides (`workflow`, `profiles`, `snapshots`, `multi-agent`, `traps`, `skill`). |

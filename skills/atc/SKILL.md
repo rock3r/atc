@@ -16,6 +16,7 @@ The `atc` CLI coordinates builds, Android emulators, iOS Simulators, and physica
    - `atc: command not found`: ask the user, then install it as [references/install.md](references/install.md) says (`npm install -g @rock3r/atc`).
    - Check `Host Capacity` (`emu slots`, `sim slots`, `build slots`, available RAM, free disk), `Running` devices, `Offline` AVDs/Simulators, and active `Leases` / `Builds` / `Queue`.
 2. Run `atc guide` and follow it, and `atc exec --help` for the operation catalog.
+   - Re-read this skill with `atc guide skill` (or `atc_guide` with topic `skill`). Do not open `SKILL.md` from a plugin cache path such as `~/.codex/plugins/cache/atc/.../<version>/skills/atc/SKILL.md` — those paths change after upgrades and go missing.
    - Read `atc guide profiles` when choosing `--ios`/`--android`, `--type` (`phone`, `tablet`, `foldable`, `desktop`, `watch`/`wear`, `xr`, `tv`, `automotive`, `resizable`), `--api`/`--os`, `--play`/`--no-play`, or claiming a physical phone (`--serial <id>`, `--udid <id>`, or `--kind physical`).
    - Read `atc guide snapshots` before restoring/saving snapshots, wiping data (`--wipe-data`), resetting app state (`--reset-app`), or handling exit code `5` (`ERESOURCE_EXCEEDED`).
    - Read `atc guide multi-agent` for queueing, build/device co-scheduling, KMP dual leases, sessions, hooks, and `atc mcp`.

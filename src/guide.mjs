@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const GUIDES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "guides");
+const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
+const GUIDES_DIR = path.join(SRC_DIR, "guides");
+const SKILL_FILE = path.join(SRC_DIR, "..", "skills", "atc", "SKILL.md");
 
 export const GUIDE_TOPICS = Object.freeze([
   "workflow",
@@ -10,6 +12,7 @@ export const GUIDE_TOPICS = Object.freeze([
   "snapshots",
   "multi-agent",
   "traps",
+  "skill",
 ]);
 
 const GUIDE_ALIASES = Object.freeze({
@@ -47,6 +50,8 @@ const GUIDE_ALIASES = Object.freeze({
   "exit-codes": "traps",
   audit: "traps",
   logs: "traps",
+  skills: "skill",
+  "skill.md": "skill",
 });
 
 export function resolveGuideTopic(rawTopic) {
@@ -63,6 +68,13 @@ export function resolveGuideTopic(rawTopic) {
   return null;
 }
 
+function guideMarkdownPath(topic) {
+  if (topic === "skill") {
+    return SKILL_FILE;
+  }
+  return path.join(GUIDES_DIR, `${topic}.md`);
+}
+
 export function cmdGuide(rawTopic = "workflow") {
   const topic = resolveGuideTopic(rawTopic);
   if (!topic) {
@@ -71,7 +83,7 @@ export function cmdGuide(rawTopic = "workflow") {
       error: `Unknown guide "${rawTopic}": choose one of ${GUIDE_TOPICS.join(", ")}.`,
     };
   }
-  const filePath = path.join(GUIDES_DIR, `${topic}.md`);
+  const filePath = guideMarkdownPath(topic);
   const text = fs.readFileSync(filePath, "utf8");
   return {
     exitCode: 0,

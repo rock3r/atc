@@ -1,6 +1,6 @@
 # atc profiles and device discovery guide
 
-Run `atc guide <topic>` to read `workflow`, `profiles`, `snapshots`, `multi-agent`, or `traps`.
+Run `atc guide <topic>` to read `workflow`, `profiles`, `snapshots`, `multi-agent`, `traps`, or `skill`.
 
 ## 1. Three-tier fleet discovery
 

@@ -1,6 +1,6 @@
 # atc workflow guide
 
-Guides: `workflow` (this page) · `profiles` · `snapshots` · `multi-agent` · `traps` (`atc guide <topic>`).
+Guides: `workflow` (this page) · `profiles` · `snapshots` · `multi-agent` · `traps` · `skill` (`atc guide <topic>`).
 
 `atc` coordinates devices and builds. You never hand it a shell command: you ask for a **typed operation** (`atc exec <system> <op>`, `atc batch`, or the `atc_*` MCP tools) and `atc` builds and runs the exact command itself. Run `atc exec --help` for the full catalog.
 

@@ -428,7 +428,7 @@ Android emulators boot full QEMU virtual machines with dedicated guest RAM, whil
 
 ## Commands and exit codes map every failure to one action
 
-Run `atc guide [workflow|profiles|snapshots|multi-agent|traps]` at any time to read the built-in CLI guides, and `atc exec --help` for the operation catalog.
+Run `atc guide [workflow|profiles|snapshots|multi-agent|traps|skill]` at any time to read the built-in CLI guides, and `atc exec --help` for the operation catalog. Use `atc guide skill` to print the `SKILL.md` that ships with this install; do not read it from a versioned plugin cache path.
 
 | Command | What it does |
 |---|---|
@@ -439,7 +439,7 @@ Run `atc guide [workflow|profiles|snapshots|multi-agent|traps]` at any time to r
 | `atc snapshot <list\|save\|load\|delete> [<name>] [--ios\|--android]` | Manage QEMU snapshots (Android) or APFS copy-on-write clones (iOS Simulator). |
 | `atc renew [<target>] [--ios\|--android] [--ttl <sec>] [--json]` | Extend an active lease's TTL. |
 | `atc free [<target>] [--ios\|--android] [--snapshot-save <n>] [--stop]` | Release one or all leases held by the caller session. |
-| `atc guide [workflow\|profiles\|snapshots\|multi-agent\|traps] [--json]` | Print built-in documentation topics. |
+| `atc guide [workflow\|profiles\|snapshots\|multi-agent\|traps\|skill] [--json]` | Print built-in documentation topics. `skill` is the bundled `SKILL.md`. |
 | `atc config <get\|set> [key] [val]` | Read or update config (`maxRunningEmulators`, `maxRunningSimulators`, `maxConcurrentBuilds`, `minFreeRamMb`, `allowPhysicalDevices`, `allowPhysicalPropSet`). |
 | `atc gc` | Prune expired leases, dead anchor/worker PIDs, and stale queue tickets. |
 | `atc hook <pre-tool-use\|stop>` | Session bookkeeping hook entrypoint for Claude Code, Codex, Gemini CLI, Antigravity, Copilot, and Cursor. |
