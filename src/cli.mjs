@@ -5818,9 +5818,12 @@ export async function runOpInvocations(stateDir, plan, flags = {}, options = {})
   const avdHome = options.avdHome || resolveAvdHome(options.env || process.env);
   const rawPpid = options.ppid ?? process.ppid;
   const ancestorPids = options.ancestorPids || Array.from(getAncestorPids(rawPpid));
+  // Empty [] is truthy, so `options.processChain || []` skipped wrapper walking
+  // (bash -c / zsh -c / npx) for non-build device ops. Always walk ancestors.
   const processChain =
-    options.processChain ||
-    (needsBuildCoordination ? getAncestorProcessChain(rawPpid) : []);
+    Array.isArray(options.processChain) && options.processChain.length > 0
+      ? options.processChain
+      : getAncestorProcessChain(rawPpid);
   const inheritedOpId = callerEnv.ATC_BUILD_OP_ID
     ? String(callerEnv.ATC_BUILD_OP_ID).trim()
     : null;
